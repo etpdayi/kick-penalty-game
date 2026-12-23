@@ -1,8 +1,8 @@
-Bu klasöre kendi yüksek çözünürlüklü PNG/WebP görsellerinizi koyduğunuzda
-uygulama prosedürel çizim yerine otomatik olarak bu görselleri kullanır.
+Bu klasöre kendi yüksek çözünürlüklü PNG/JPG/WebP görsellerinizi koyduğunuzda
+uygulama otomatik olarak bu görselleri kullanır.
 
 Desteklenen dosya adları:
-- stadium.webp (veya stadium.png)  -> Gece stadyumu arka plan görseli (16:9 önerilir)
+- stands.jpg   (veya stands.webp / stands.png / stadium.webp) -> Kale arkasındaki tribün görseli
 - ball.png     (veya ball.webp)    -> Şeffaf arka planlı kare maç topu görseli
 - keeper.png   (veya keeper.webp)  -> Şeffaf arka planlı kaleci görseli
 
