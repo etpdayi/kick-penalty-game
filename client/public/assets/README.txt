@@ -2,6 +2,7 @@ Bu klasore koyacaginiz opsiyonel ozel PNG/JPG/WebP gorseller otomatik yuklenir; 
 
 - stands.jpg / stands.webp / stands.png        : Gece stadyumu arka plan ve dolu tribun gorseli
 - keeper_ready.png / keeper.png                : Kaleci hazirlik pozu (seffaf arka planli PNG)
+- keeper_prep.png                                : Kaleci sicrama/tepki durus pozu (seffaf arka planli PNG)
 - keeper_dive.png                              : Kaleci saga ucus/kurtaris pozu (sol icin otomatik aynalanir)
 - shooter_ready.png                            : Sut cekecek oyuncu hazirlik pozu (seffaf arka planli PNG)
 - shooter_run.png                              : Sut cekecek oyuncu kosu adimi pozu (seffaf arka planli PNG)

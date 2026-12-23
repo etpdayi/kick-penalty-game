@@ -17,9 +17,11 @@ class MatchSoundEngine {
     this.brownNoiseBuffer = null;
     this.customBuffers = new Map();
     this.customLoaded = false;
+    this.loadPromise = null;
 
     this.ambienceNode = null;
     this.ambienceGain = null;
+    this.ambienceBaseVol = 0.56;
   }
 
   ensureContext() {
@@ -85,26 +87,31 @@ class MatchSoundEngine {
 
   async loadCustomSfxOnce() {
     if (this.customLoaded || !this.ctx) return;
-    this.customLoaded = true;
+    if (this.loadPromise) return this.loadPromise;
 
-    await Promise.all(
-      CUSTOM_SFX_NAMES.map(async (name) => {
-        for (const ext of ['mp3', 'wav']) {
-          try {
-            const res = await fetch(`/sfx/${name}.${ext}`, { method: 'GET' });
-            if (!res.ok) continue;
-            const ct = res.headers.get('content-type') || '';
-            if (ct.includes('text/html')) continue;
-            const arr = await res.arrayBuffer();
-            const decoded = await this.ctx.decodeAudioData(arr);
-            this.customBuffers.set(name, decoded);
-            break;
-          } catch {
-            // Dosya yoksa sessizce sentezlenmiş sese düş
+    this.loadPromise = (async () => {
+      await Promise.all(
+        CUSTOM_SFX_NAMES.map(async (name) => {
+          for (const ext of ['wav', 'mp3']) {
+            try {
+              const res = await fetch(`/sfx/${name}.${ext}`, { method: 'GET' });
+              if (!res.ok) continue;
+              const ct = res.headers.get('content-type') || '';
+              if (ct.includes('text/html')) continue;
+              const arr = await res.arrayBuffer();
+              const decoded = await this.ctx.decodeAudioData(arr);
+              this.customBuffers.set(name, decoded);
+              break;
+            } catch {
+              // Dosya yoksa sessizce sentezlenmiş sese düş
+            }
           }
-        }
-      })
-    );
+        })
+      );
+      this.customLoaded = true;
+    })();
+
+    return this.loadPromise;
   }
 
   async setEnabled(nextEnabled) {
@@ -133,16 +140,35 @@ class MatchSoundEngine {
     return { src, gain };
   }
 
+  duckAmbience(durationSec = 2.0) {
+    if (!this.ambienceGain || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    const base = this.customBuffers.has('ambience') ? this.ambienceBaseVol : 0.055;
+    this.ambienceGain.gain.cancelScheduledValues(now);
+    this.ambienceGain.gain.setValueAtTime(this.ambienceGain.gain.value, now);
+    this.ambienceGain.gain.linearRampToValueAtTime(base * 0.45, now + 0.15);
+    this.ambienceGain.gain.linearRampToValueAtTime(base, now + durationSec);
+  }
+
   /**
    * Çok kısık gece stadyumu ortam uğultusu
    */
   startAmbience() {
     if (!this.enabled || !this.ctx || this.ambienceNode) return;
 
-    const custom = this.playCustomBuffer('ambience', 0.14, true);
-    if (custom) {
-      this.ambienceNode = custom.src;
-      this.ambienceGain = custom.gain;
+    const buf = this.customBuffers.get('ambience');
+    if (buf) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.001, this.ctx.currentTime);
+      gain.gain.linearRampToValueAtTime(this.ambienceBaseVol, this.ctx.currentTime + 1.2);
+      src.connect(gain);
+      gain.connect(this.masterGain);
+      src.start();
+      this.ambienceNode = src;
+      this.ambienceGain = gain;
       return;
     }
 
@@ -188,7 +214,7 @@ class MatchSoundEngine {
     if (!this.enabled) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
-    if (this.playCustomBuffer('whistle', 0.65)) return;
+    if (this.playCustomBuffer('whistle', 0.48)) return;
 
     const now = ctx.currentTime;
     const duration = 0.46;
@@ -256,7 +282,7 @@ class MatchSoundEngine {
     if (!this.enabled) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
-    if (this.playCustomBuffer('kick', 0.85)) return;
+    if (this.playCustomBuffer('kick', 0.92)) return;
 
     const now = ctx.currentTime;
 
@@ -301,7 +327,10 @@ class MatchSoundEngine {
     if (!this.enabled) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
-    if (this.playCustomBuffer('goal', 0.88)) return;
+    if (this.playCustomBuffer('goal', 0.84)) {
+      this.duckAmbience(2.8);
+      return;
+    }
 
     const now = ctx.currentTime;
 
@@ -357,7 +386,10 @@ class MatchSoundEngine {
     if (!this.enabled) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
-    if (this.playCustomBuffer('save', 0.85)) return;
+    if (this.playCustomBuffer('save', 0.92)) {
+      this.duckAmbience(2.1);
+      return;
+    }
 
     const now = ctx.currentTime;
 
@@ -423,7 +455,7 @@ class MatchSoundEngine {
     if (!this.enabled) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
-    if (this.playCustomBuffer('tick', 0.45)) return;
+    if (this.playCustomBuffer('tick', 0.36)) return;
 
     const now = ctx.currentTime;
     const osc = ctx.createOscillator();

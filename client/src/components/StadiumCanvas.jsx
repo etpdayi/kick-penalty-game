@@ -2024,7 +2024,7 @@ function drawShooterTag(ctx, name, color, x, y, U) {
   ctx.restore();
 }
 
-function drawPhotorealKeeper(ctx, L, time, phase, shot, keeperReady, keeperDive) {
+function drawPhotorealKeeper(ctx, L, time, phase, shot, keeperReady, keeperPrep, keeperDive) {
   const { goal, U } = L;
   const groundY = goal.bottomY + 0.05 * U;
   const baseX = (goal.left + goal.right) / 2;
@@ -2032,42 +2032,79 @@ function drawPhotorealKeeper(ctx, L, time, phase, shot, keeperReady, keeperDive)
     phase === 'KEEPER_PICK' || phase === 'SHOOTER_TURN' || phase === 'RUNUP' || phase === 'RESOLVING';
 
   const kh = 1.72 * U;
-  const kw = kh * (keeperReady.width / keeperReady.height);
-  const shuffleX = active ? Math.sin(time * 1.6) * 0.1 * U : 0;
-  const bounce = active ? Math.abs(Math.sin(time * 4.2)) * 0.018 * U : 0;
-  const breathe = 1 - Math.abs(Math.sin(time * 4.2)) * 0.015;
+  const prepImg = keeperPrep || keeperReady;
 
-  const drawReadyAt = (cx, footY, scaleX = 1, scaleY = 1, alpha = 1) => {
-    const dw = kw * scaleX;
+  const drawPoseAt = (img, cx, footY, scaleX = 1, scaleY = 1, alpha = 1, tilt = 0) => {
+    if (!img || alpha <= 0.01) return;
+    const baseW = kh * (img.width / img.height);
+    const dw = baseW * Math.abs(scaleX);
     const dh = kh * scaleY;
     ctx.save();
-    ctx.globalAlpha = alpha;
-    ctx.drawImage(keeperReady, cx - dw / 2, footY - dh, dw, dh);
+    ctx.globalAlpha = clamp01(alpha);
+    ctx.translate(cx, footY);
+    if (tilt !== 0) {
+      ctx.translate(0, -dh * 0.35);
+      ctx.rotate(tilt);
+      ctx.translate(0, dh * 0.35);
+    }
+    if (scaleX < 0) ctx.scale(-1, 1);
+    ctx.drawImage(img, -dw / 2, -dh, dw, dh);
     ctx.restore();
   };
 
+  // Bekleme / rakip bekleme: gerçekçi kaleci yan adımı + split-step eldiven sıçraması
+  const patrolX = active ? Math.sin(time * 1.35) * 0.13 * U : 0;
+  const stepCycle = active ? Math.pow(Math.max(0, Math.sin(time * 3.4)), 2) : 0;
+  const idleHop = stepCycle * 0.026 * U;
+  const prepMix = active && keeperPrep ? stepCycle * 0.78 : 0;
+
   if (!shot || !shot.data) {
-    drawFigureShadows(ctx, baseX + shuffleX, groundY, U, 1, 0);
-    drawReadyAt(baseX + shuffleX, groundY - bounce, 1, breathe, 1);
+    drawFigureShadows(ctx, baseX + patrolX, groundY, U, 1 - stepCycle * 0.08, idleHop);
+    drawPoseAt(keeperReady, baseX + patrolX, groundY - idleHop, 1, 1 - (1 - stepCycle) * 0.015, 1 - prepMix);
+    drawPoseAt(prepImg, baseX + patrolX, groundY - idleHop, 1, 1, prepMix);
     return;
   }
 
   const trigger = shot.runupSec - 0.06;
-  const reachDur = shot.flightSec * 0.92 + 0.06;
+  const reachDur = shot.flightSec * 0.9 + 0.06;
   const e = shot.elapsedSec;
-  const startX = baseX + shuffleX * 0.3;
+  const startX = baseX + patrolX * 0.35;
 
+  // Vuruş öncesi klasik kaleci "split-step" ön sıçrama ve çömelme
   if (e < trigger) {
-    const pre = clamp01((e - (trigger - 0.25)) / 0.25);
-    const cx = lerp(baseX + shuffleX, startX, pre);
-    drawFigureShadows(ctx, cx, groundY, U, 1 + pre * 0.08, 0);
-    drawReadyAt(cx, groundY - bounce * (1 - pre), 1 + pre * 0.04, breathe * (1 - pre * 0.06), 1);
+    const windowSec = 0.38;
+    const pre = clamp01((e - (trigger - windowSec)) / windowSec);
+    const cx = lerp(baseX + patrolX, startX, pre);
+    if (pre <= 0.01) {
+      drawFigureShadows(ctx, cx, groundY, U, 1, idleHop);
+      drawPoseAt(keeperReady, cx, groundY - idleHop, 1, 1, 1 - prepMix);
+      drawPoseAt(prepImg, cx, groundY - idleHop, 1, 1, prepMix);
+      return;
+    }
+    // 0 -> 0.52: hafif dikey split-step sıçraması (keeper_prep); 0.52 -> 1: sert yaylanma çöküşü
+    if (pre < 0.52) {
+      const sp = pre / 0.52;
+      const hop = Math.sin(sp * Math.PI) * 0.048 * U;
+      const pm = clamp01(sp * 1.6);
+      drawFigureShadows(ctx, cx, groundY, U, 1, hop);
+      drawPoseAt(keeperReady, cx, groundY - hop, 1, 1, 1 - pm);
+      drawPoseAt(prepImg, cx, groundY - hop, 1, 1, pm);
+    } else {
+      const cp = easeOutQuad((pre - 0.52) / 0.48);
+      drawFigureShadows(ctx, cx, groundY, U, 1 + cp * 0.14, 0);
+      drawPoseAt(prepImg, cx, groundY, 1, 1, 1 - cp);
+      drawPoseAt(keeperReady, cx, groundY, 1 + cp * 0.08, 1 - cp * 0.11, cp);
+    }
     return;
   }
 
-  const t = (e - trigger) / reachDur;
+  const afterTrigger = e - trigger;
+  const t = afterTrigger / reachDur;
   const p = easeOutCubic(t);
-  const landT = clamp01((e - trigger - reachDur) / 0.45);
+  const afterLand = Math.max(0, afterTrigger - reachDur);
+  const landT = clamp01(afterLand / 0.42);
+  const recoverT = clamp01((afterLand - 0.62) / 0.85);
+
   const zone = shot.data.keeperZone || 5;
   const { nx, ny, col, row } = getZoneNormalized(zone);
   const target = {
@@ -2077,11 +2114,10 @@ function drawPhotorealKeeper(ctx, L, time, phase, shot, keeperReady, keeperDive)
 
   if (col !== 1 && keeperDive) {
     const dir = col === 0 ? -1 : 1;
-    const dw = 2.38 * U;
+    const dw = 2.42 * U;
     const dh = dw * (keeperDive.height / keeperDive.width);
-    const targetTilt = row === 0 ? -0.34 : 0.07;
+    const targetTilt = row === 0 ? -0.37 : 0.08;
 
-    // Parmak uçları görsel merkezine göre (+0.47 * dw, -0.09 * dh) konumunda
     const tipLx = 0.47 * dw;
     const tipLy = -0.09 * dh;
     const rx = tipLx * Math.cos(targetTilt) - tipLy * Math.sin(targetTilt);
@@ -2096,46 +2132,96 @@ function drawPhotorealKeeper(ctx, L, time, phase, shot, keeperReady, keeperDive)
     let cx = lerp(startCx, peakCx, easeOutQuad(t));
     let cy =
       lerp(startCy, peakCy, p) -
-      Math.sin(clamp01(t) * Math.PI) * (row === 0 ? 0.24 : 0.09) * U;
-    let curTilt = lerp(0.18, targetTilt, p);
+      Math.sin(clamp01(t) * Math.PI) * (row === 0 ? 0.25 : 0.1) * U;
+    let curTilt = lerp(0.24, targetTilt, p);
+    let stretch = 1 + Math.sin(clamp01(t) * Math.PI) * 0.04;
 
-    if (landT > 0) {
-      const k = easeInOutQuad(landT);
-      cx = peakCx + dir * 0.14 * U * k;
-      cy = lerp(peakCy, groundY - 0.33 * dh, k);
-      curTilt = lerp(targetTilt, 0.03, k);
+    // İniş, çimde kayma ve ayağa kalkış toparlanması
+    if (afterLand > 0) {
+      const k = easeOutQuad(landT);
+      const impactBounce = Math.abs(Math.sin(afterLand * 9.5)) * Math.exp(-afterLand * 7) * 0.06 * U;
+      cx = peakCx + dir * 0.19 * U * k;
+      cy = lerp(peakCy, groundY - 0.32 * dh, k) - impactBounce;
+      curTilt = lerp(targetTilt, 0.04, k);
+      stretch = lerp(1, 0.96, k * (1 - recoverT));
     }
 
     const airborne = Math.max(0, groundY - 0.48 * dh - cy);
-    drawFigureShadows(ctx, cx + dir * 0.25 * U * p, groundY, U, 1 + p * 1.45, airborne);
+    const diveAlpha = clamp01((t - 0.06) / 0.11) * (1 - easeInOutQuad(recoverT));
+    drawFigureShadows(
+      ctx,
+      lerp(cx + dir * 0.22 * U * p, cx, recoverT),
+      groundY,
+      U,
+      lerp(1 + p * 1.45, 1.05, recoverT),
+      airborne * (1 - recoverT),
+    );
 
-    // Kalkışın ilk anında ready -> dive yumuşak geçişi
-    const blend = clamp01(t / 0.14);
-    if (blend < 1) {
-      drawReadyAt(lerp(startCx, cx, blend * 0.35), groundY, 1.04, 0.94, 1 - blend);
+    // 1) İlk patlayıcı çıkış adımı (0.00 -> 0.17)
+    if (t < 0.18) {
+      const launch = clamp01(t / 0.14);
+      const pushX = lerp(startCx, startCx + dir * 0.28 * U, launch);
+      drawPoseAt(prepImg, pushX, groundY - launch * 0.08 * U, 1.04, 0.95, 1 - clamp01((t - 0.06) / 0.11), dir * 0.38 * launch);
     }
-    ctx.save();
-    ctx.globalAlpha = blend;
-    ctx.translate(cx, cy);
-    ctx.scale(dir, 1);
-    ctx.rotate(curTilt);
-    ctx.drawImage(keeperDive, -dw / 2, -dh / 2, dw, dh);
-    ctx.restore();
+
+    // 2) Havada uzanma ve çime iniş
+    if (diveAlpha > 0.01) {
+      ctx.save();
+      ctx.globalAlpha = diveAlpha;
+      ctx.translate(cx, cy);
+      ctx.scale(dir * stretch, 1);
+      ctx.rotate(curTilt);
+      ctx.drawImage(keeperDive, -dw / 2, -dh / 2, dw, dh);
+      ctx.restore();
+    }
+
+    // 3) Kurtarış/atlayış sonrası dizlerinden doğrulma
+    if (recoverT > 0.01) {
+      const recK = easeOutCubic(recoverT);
+      const recX = lerp(cx - dir * 0.12 * U, clamp(cx, goal.left + 0.5 * U, goal.right - 0.5 * U), recK);
+      drawPoseAt(prepImg, recX, groundY, 1 + (1 - recK) * 0.08, 0.78 + recK * 0.22, recK, dir * (1 - recK) * 0.12);
+    }
+    return;
+  }
+
+  if (row === 0 && keeperDive) {
+    // Üst orta: dikey sıçrayarak tek/çift elle üst direk altından çıkarma
+    const jumpArc = t < 1 ? easeOutCubic(t) : lerp(1, 0, easeInOutQuad(landT));
+    const jumpY = jumpArc * 0.62 * U;
+    const upMix = clamp01(t / 0.16) * (1 - clamp01((landT - 0.45) / 0.5));
+    const dw = 2.24 * U;
+    const dh = dw * (keeperDive.height / keeperDive.width);
+
+    drawFigureShadows(ctx, startX, groundY, U, 1, jumpY);
+
+    if (upMix < 0.99) {
+      drawPoseAt(prepImg, startX, groundY - jumpY * 0.45, 1, 1 + jumpArc * 0.05, 1 - upMix);
+    }
+    if (upMix > 0.01) {
+      ctx.save();
+      ctx.globalAlpha = upMix;
+      ctx.translate(startX, groundY - 0.66 * kh - jumpY);
+      ctx.rotate(-1.12);
+      ctx.drawImage(keeperDive, -dw / 2, -dh / 2, dw, dh);
+      ctx.restore();
+    }
     return;
   }
 
   if (row === 0) {
-    // Üst orta: dikey sıçrama
     const jump = t < 1 ? easeOutCubic(t) * 0.56 : lerp(0.56, 0, easeInOutQuad(landT));
     drawFigureShadows(ctx, startX, groundY, U, 1, jump * U);
-    drawReadyAt(startX, groundY - jump * U, 1, 1 + clamp01(t) * 0.07, 1);
+    drawPoseAt(prepImg, startX, groundY - jump * U, 1, 1 + clamp01(t) * 0.07, 1);
     return;
   }
 
-  // Alt orta: çökerek kapatma
-  const dropK = t < 1 ? p : lerp(1, 0.25, easeInOutQuad(landT));
+  // Alt orta: hızlı refleks diz çöküşü ve ardından ayağa kalkış
+  const dropK = t < 1 ? p : lerp(1, 0, easeInOutQuad(landT * 0.6 + recoverT * 0.4));
   drawFigureShadows(ctx, startX, groundY, U, 1 + dropK * 0.55, 0);
-  drawReadyAt(startX, groundY, lerp(1, 1.12, dropK), lerp(1, 0.8, dropK), 1);
+  drawPoseAt(keeperReady, startX, groundY, lerp(1, 1.18, dropK), lerp(1, 0.74, dropK), 1 - recoverT * 0.6);
+  if (recoverT > 0.01) {
+    drawPoseAt(prepImg, startX, groundY, 1, 0.9 + recoverT * 0.1, recoverT * 0.9);
+  }
 }
 
 function drawPhotorealShooter(
@@ -2151,20 +2237,21 @@ function drawPhotorealShooter(
   shooterKick,
 ) {
   const U0 = L.U2;
-  const startX = L.ballX - 0.92 * U0;
-  const startG = L.spotY + 0.34 * U0;
+  const startX = L.ballX - 0.94 * U0;
+  const startG = L.spotY + 0.35 * U0;
   const plantX = L.ballX - 0.23 * U0;
   const plantG = L.spotY + 0.05 * U0;
 
   let gx = startX;
   let gy = startG;
   let scaleK = 1.05;
-  let bodyTilt = Math.sin(time * 1.3) * 0.012;
-  let breatheY = 1 + Math.sin(time * 2.1) * 0.009;
+  let bodyTilt = Math.sin(time * 1.15) * 0.012;
+  let breatheY = 1 + Math.sin(time * 2.1) * 0.01;
   let airborne = 0;
 
   let readyW = 1;
   let runW = 0;
+  let runFlipX = 1;
   let windupW = 0;
   let kickW = 0;
 
@@ -2172,31 +2259,44 @@ function drawPhotorealShooter(
     const e = shot.elapsedSec;
     const R = Math.max(0.45, shot.runupSec);
     const col = ((Number(shot.data.shotZone) || 5) - 1) % 3;
-    const aimBias = col === 0 ? -0.025 : col === 2 ? 0.032 : 0.005;
+    const aimBias = col === 0 ? -0.042 : col === 2 ? 0.036 : -0.008;
 
-    // Koşu yolu (hafif yay çizerek topun sol-arkasına destek ayağı basar)
-    const approach = easeInOutQuad(clamp01(e / (R * 0.86)));
-    gx = lerp(startX, plantX, approach) - Math.sin(approach * Math.PI) * 0.055 * U0;
+    // İvme kazanan sağ ayak yaklaşma yayı (sola doğru açılıp topun soluna destek ayağı basar)
+    const rawP = clamp01(e / (R * 0.86));
+    const approach = rawP < 0.35 ? easeInQuad(rawP / 0.35) * 0.28 : 0.28 + easeOutQuad((rawP - 0.35) / 0.65) * 0.72;
+    gx = lerp(startX, plantX, approach) - Math.sin(approach * Math.PI) * 0.095 * U0;
     gy = lerp(startG, plantG, approach);
     scaleK = lerp(1.05, 1.0, approach);
 
     if (e <= R) {
       const p = e / R;
-      if (p < 0.56) {
-        // 1 -> 2: Hazır duruştan hızlanma koşusuna geçiş
-        const intoRun = shooterRun ? clamp01(p / 0.14) : 0;
-        readyW = 1 - intoRun;
-        runW = intoRun;
-        const stride = p * Math.PI * 4.4;
-        const bob = Math.abs(Math.sin(stride));
-        gy -= bob * 0.042 * U0;
-        airborne = bob * 0.45;
-        bodyTilt = Math.sin(stride) * 0.048;
-        breatheY = 0.985 + bob * 0.02;
-      } else if (p < 0.86) {
-        // 2 -> 3: Koşu adımından bacak açma (windup) pozuna geçiş
-        const t = easeInOutQuad((p - 0.56) / 0.14);
-        const hold = clamp01((p - 0.56) / 0.3);
+      if (p < 0.08) {
+        // İlk 8%: hafif yaylanma çıkışı
+        const k = p / 0.08;
+        readyW = 1 - k * 0.6;
+        runW = shooterRun ? k * 0.6 : 0;
+        breatheY = 1 - Math.sin(k * Math.PI) * 0.035;
+        bodyTilt = lerp(0, 0.02, k);
+      } else if (p < 0.6) {
+        // 0.08 -> 0.60: Gerçekçi sol-sağ dönüşümlü koşu adımları (shooter_run aynalanarak adım değiştirir)
+        const sp = (p - 0.08) / 0.52;
+        const stepPos = sp * 2.4;
+        const stepIdx = Math.floor(stepPos);
+        const stepFrac = stepPos - stepIdx;
+        runFlipX = stepIdx % 2 === 0 ? 1 : -1;
+        readyW = 0;
+        runW = shooterRun ? 1 : 0;
+        if (!shooterRun) readyW = 1;
+
+        const bob = Math.abs(Math.sin(stepPos * Math.PI));
+        gy -= bob * 0.048 * U0;
+        airborne = bob * 0.5;
+        bodyTilt = Math.sin(stepPos * Math.PI) * 0.042;
+        breatheY = 0.982 + (stepFrac < 0.15 ? -0.012 : bob * 0.022);
+      } else if (p < 0.85) {
+        // 0.60 -> 0.85: Keskin ve hayalet görüntü bırakmayan windup (sağ ayak geriye açılır, sol ayak basar)
+        const t = easeOutQuad((p - 0.6) / 0.09);
+        const hold = clamp01((p - 0.6) / 0.25);
         if (shooterWindup) {
           runW = shooterRun ? 1 - t : 0;
           windupW = t;
@@ -2206,12 +2306,12 @@ function drawPhotorealShooter(
           readyW = 1 - runW;
         }
         gy -= (1 - hold) * 0.018 * U0;
-        airborne = (1 - hold) * 0.16;
-        bodyTilt = lerp(0.025, -0.036, hold);
+        airborne = (1 - hold) * 0.14;
+        bodyTilt = lerp(0.02, -0.045, hold);
         breatheY = 1;
       } else {
-        // 3 -> 4: Sert vuruş ve follow-through pozuna patlayıcı geçiş
-        const t = easeOutCubic((p - 0.86) / 0.13);
+        // 0.85 -> 1.00: Patlayıcı sağ ayak vuruşu (aynalanmış shooter_kick = sol ayak sabit, sağ ayak savrulur)
+        const t = easeOutCubic((p - 0.85) / 0.085);
         if (shooterKick) {
           windupW = shooterWindup ? 1 - t : 0;
           readyW = shooterWindup ? 0 : 1 - t;
@@ -2220,22 +2320,25 @@ function drawPhotorealShooter(
           windupW = shooterWindup ? 1 : 0;
           readyW = shooterWindup ? 0 : 1;
         }
-        bodyTilt = lerp(-0.036, aimBias, t);
+        bodyTilt = lerp(-0.045, aimBias, t);
         breatheY = 1;
       }
     } else {
-      // Vuruş sonrası follow-through tutuşu ve yavaşça normale dönüş
+      // Vuruş sonrası follow-through adımı ve doğal toparlanma
       const after = e - R;
-      const settle = clamp01((after - 0.58) / 0.45);
-      const slide = easeOutCubic(after / 0.28);
-      gx += slide * 0.045 * U0;
-      gy -= slide * 0.022 * U0;
+      const settle = clamp01((after - 0.62) / 0.48);
+      const followSlide = easeOutCubic(after / 0.28);
+      gx += followSlide * 0.055 * U0;
+      gy -= followSlide * 0.025 * U0;
       readyW = settle;
       kickW = shooterKick ? 1 - settle : 0;
       if (!shooterKick) readyW = 1;
       bodyTilt = lerp(aimBias, 0, settle);
       breatheY = 1;
     }
+  } else {
+    // Beklerken hafif sağ-sol ağırlık aktarımı
+    gx += Math.sin(time * 0.85) * 0.014 * U0;
   }
 
   const U = U0 * scaleK;
@@ -2243,7 +2346,7 @@ function drawPhotorealShooter(
   const spread = 1 + kickW * 0.28 + windupW * 0.24;
   drawFigureShadows(ctx, gx, gy + airborne * 0.035 * U, U, spread, airborne);
 
-  const drawPose = (img, alpha, footRatio, scaleY = 1) => {
+  const drawPose = (img, alpha, footRatio, scaleY = 1, flipX = 1) => {
     if (!img || alpha <= 0.01) return;
     const w = sh * (img.width / img.height);
     const h = sh * scaleY;
@@ -2251,17 +2354,19 @@ function drawPhotorealShooter(
     ctx.globalAlpha = clamp01(alpha);
     ctx.translate(gx, gy);
     ctx.rotate(bodyTilt);
-    ctx.drawImage(img, -w * footRatio, -h, w, h);
+    if (flipX < 0) ctx.scale(-1, 1);
+    const offsetRatio = footRatio;
+    ctx.drawImage(img, -w * offsetRatio, -h, w, h);
     ctx.restore();
   };
 
-  drawPose(shooterReady, readyW, 0.5, breatheY);
-  drawPose(shooterRun, runW, 0.45, breatheY);
-  drawPose(shooterWindup, windupW, 0.518, 1);
-  drawPose(shooterKick, kickW, 0.495, 1);
+  drawPose(shooterReady, readyW, 0.5, breatheY, 1);
+  drawPose(shooterRun, runW, 0.45, breatheY, runFlipX);
+  drawPose(shooterWindup, windupW, 0.518, 1, 1);
+  // Sağ ayak şut açılımıyla (windup) uyuşması için shooter_kick yatay aynalanır (sol destek ayağı sabit kalır)
+  drawPose(shooterKick, kickW, 0.495, 1, -1);
 
-  // Kafa merkezine göre hafif sağa/sola kayan oyuncu etiketi (vuruşta omuz hizasında kalır)
-  const headShiftX = kickW * 0.16 * U + windupW * 0.02 * U;
+  const headShiftX = kickW * -0.14 * U + windupW * 0.02 * U;
   drawShooterTag(ctx, shooterName, shooterColor, gx + headShiftX - 0.34 * U, gy - 1.48 * U, U);
 }
 
@@ -2273,6 +2378,7 @@ export default function StadiumCanvas({ gameState, transparent = false, onShotKi
   const assetsRef = useRef({
     stands: null,
     keeperReady: null,
+    keeperPrep: null,
     keeperDive: null,
     shooterReady: null,
     shooterRun: null,
@@ -2509,9 +2615,26 @@ export default function StadiumCanvas({ gameState, transparent = false, onShotKi
       if (anim.shot) {
         const { runupSec, flightSec, data } = anim.shot;
         const { nx, ny, col, row } = getZoneNormalized(data.shotZone);
+        const kZone = getZoneNormalized(data.keeperZone || 5);
         const g = L.goal;
         const tX = lerp(g.left, g.right, nx);
         const tY = lerp(g.topY, g.bottomY, ny);
+
+        // Kaleci sıçrama kalkışında çim tozu
+        if (kZone.col !== 1 && anim.shot.elapsedSec >= runupSec - 0.05 && !anim.shot.keeperLaunched) {
+          anim.shot.keeperLaunched = true;
+          spawnParticles((g.left + g.right) * 0.5, g.bottomY + 0.04 * L.U, 6, 'turf');
+        }
+
+        // Kaleci çime indiğinde kayma çim parçaları
+        if (
+          kZone.col !== 1 &&
+          anim.shot.elapsedSec >= runupSec + flightSec * 0.9 + 0.14 &&
+          !anim.shot.keeperLanded
+        ) {
+          anim.shot.keeperLanded = true;
+          spawnParticles(lerp(g.left, g.right, kZone.nx), g.bottomY + 0.05 * L.U, 8, 'turf');
+        }
 
         if (anim.shot.elapsedSec >= runupSec) {
           if (!anim.shot.kicked) {
@@ -2609,10 +2732,10 @@ export default function StadiumCanvas({ gameState, transparent = false, onShotKi
       drawGoalFrame(ctx, L);
 
       // ---- Kaleci ----
-      const { keeperReady, keeperDive, shooterReady, shooterRun, shooterWindup, shooterKick } =
+      const { keeperReady, keeperPrep, keeperDive, shooterReady, shooterRun, shooterWindup, shooterKick } =
         assetsRef.current;
       if (keeperReady) {
-        drawPhotorealKeeper(ctx, L, anim.time, phase, anim.shot, keeperReady, keeperDive);
+        drawPhotorealKeeper(ctx, L, anim.time, phase, anim.shot, keeperReady, keeperPrep, keeperDive);
       } else {
         const kp = computeKeeperPose(L, anim.time, phase, anim.shot);
         drawFigureShadows(ctx, kp.shadowX, kp.groundY, L.U, kp.spread, kp.airborne);

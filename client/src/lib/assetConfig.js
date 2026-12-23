@@ -19,6 +19,7 @@ export const CUSTOM_ASSET_CANDIDATES = {
     '/assets/stadium.png',
   ],
   keeperReady: ['/assets/keeper_ready.png', '/assets/keeper.png', '/assets/keeper.webp'],
+  keeperPrep: ['/assets/keeper_prep.png'],
   keeperDive: ['/assets/keeper_dive.png'],
   shooterReady: ['/assets/shooter_ready.png'],
   shooterRun: ['/assets/shooter_run.png'],
@@ -47,10 +48,11 @@ async function loadFirstAvailable(urls) {
 }
 
 export async function loadOptionalAssets() {
-  const [stands, keeperReady, keeperDive, shooterReady, shooterRun, shooterWindup, shooterKick, ball] =
+  const [stands, keeperReady, keeperPrep, keeperDive, shooterReady, shooterRun, shooterWindup, shooterKick, ball] =
     await Promise.all([
       loadFirstAvailable(CUSTOM_ASSET_CANDIDATES.stands),
       loadFirstAvailable(CUSTOM_ASSET_CANDIDATES.keeperReady),
+      loadFirstAvailable(CUSTOM_ASSET_CANDIDATES.keeperPrep),
       loadFirstAvailable(CUSTOM_ASSET_CANDIDATES.keeperDive),
       loadFirstAvailable(CUSTOM_ASSET_CANDIDATES.shooterReady),
       loadFirstAvailable(CUSTOM_ASSET_CANDIDATES.shooterRun),
@@ -59,5 +61,5 @@ export async function loadOptionalAssets() {
       loadFirstAvailable(CUSTOM_ASSET_CANDIDATES.ball),
     ]);
 
-  return { stands, keeperReady, keeperDive, shooterReady, shooterRun, shooterWindup, shooterKick, ball };
+  return { stands, keeperReady, keeperPrep, keeperDive, shooterReady, shooterRun, shooterWindup, shooterKick, ball };
 }
