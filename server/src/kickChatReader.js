@@ -147,38 +147,48 @@ export class KickLiveChatReader {
   }
 
   async negotiatePusherCredentials(channelId) {
-    const res = await fetch(
-      `https://web.kick.com/api/v1/realtime/channels/${channelId}/chat/connection`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-          'User-Agent': 'Mozilla/5.0 (compatible; KickPenaltyGame/1.0)',
-        },
-        body: JSON.stringify({
-          client: { id: crypto.randomUUID(), type: 'web' },
-          capabilities: {
-            accepted_providers: [{ provider: 'pusher' }],
+    const fallback = {
+      appKey: (process.env.KICK_PUSHER_KEY || '34bf7a0ff419a2a775b9').trim(),
+      cluster: (process.env.KICK_PUSHER_CLUSTER || 'us2').trim(),
+    };
+
+    try {
+      const res = await fetch(
+        `https://web.kick.com/api/v1/realtime/channels/${channelId}/chat/connection`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+            'User-Agent': 'Mozilla/5.0 (compatible; KickPenaltyGame/1.0)',
           },
-        }),
+          body: JSON.stringify({
+            client: { id: crypto.randomUUID(), type: 'web' },
+            capabilities: {
+              accepted_providers: [{ provider: 'pusher' }],
+            },
+          }),
+        }
+      );
+
+      if (!res.ok) {
+        console.warn(
+          `[Kick Chat] Realtime negotiation HTTP ${res.status}, varsayılan Pusher anahtarına düşülüyor.`
+        );
+        return fallback;
       }
-    );
 
-    if (!res.ok) {
-      throw new Error(`Kick canlı chat bağlantısı alınamadı (HTTP ${res.status}).`);
+      const json = await res.json();
+      const conn = json?.data?.connections?.find((c) => c.provider === 'pusher');
+      const appKey = conn?.credentials?.app_key;
+      const cluster = conn?.credentials?.cluster || 'us2';
+
+      if (!appKey) return fallback;
+      return { appKey, cluster };
+    } catch (err) {
+      console.warn(`[Kick Chat] Negotiation hatası (${err.message}), varsayılan Pusher anahtarına düşülüyor.`);
+      return fallback;
     }
-
-    const json = await res.json();
-    const conn = json?.data?.connections?.find((c) => c.provider === 'pusher');
-    const appKey = conn?.credentials?.app_key;
-    const cluster = conn?.credentials?.cluster || 'us2';
-
-    if (!appKey) {
-      throw new Error('Kick canlı chat bağlantı anahtarı bulunamadı.');
-    }
-
-    return { appKey, cluster };
   }
 
   async connect(channelInput) {
