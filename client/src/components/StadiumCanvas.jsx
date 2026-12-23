@@ -20,8 +20,15 @@ const HAIR_TONES = ['#1b1410', '#2b1d14', '#4a3222', '#0e0e10', '#6b4a2e'];
 function lerp(a, b, t) {
   return a + (b - a) * t;
 }
+function clamp(v, min, max) {
+  return Math.max(min, Math.min(max, v));
+}
 function clamp01(t) {
   return Math.max(0, Math.min(1, t));
+}
+function easeInQuad(t) {
+  const x = clamp01(t);
+  return x * x;
 }
 function easeOutCubic(t) {
   const x = clamp01(t);
