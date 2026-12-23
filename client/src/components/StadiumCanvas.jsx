@@ -1704,12 +1704,196 @@ function drawShooterTag(ctx, name, color, x, y, U) {
   ctx.restore();
 }
 
+function drawPhotorealKeeper(ctx, L, time, phase, shot, keeperReady, keeperDive) {
+  const { goal, U } = L;
+  const groundY = goal.bottomY + 0.05 * U;
+  const baseX = (goal.left + goal.right) / 2;
+  const active =
+    phase === 'KEEPER_PICK' || phase === 'SHOOTER_TURN' || phase === 'RUNUP' || phase === 'RESOLVING';
+
+  const kh = 1.72 * U;
+  const kw = kh * (keeperReady.width / keeperReady.height);
+  const shuffleX = active ? Math.sin(time * 1.6) * 0.1 * U : 0;
+  const bounce = active ? Math.abs(Math.sin(time * 4.2)) * 0.018 * U : 0;
+  const breathe = 1 - Math.abs(Math.sin(time * 4.2)) * 0.015;
+
+  const drawReadyAt = (cx, footY, scaleX = 1, scaleY = 1, alpha = 1) => {
+    const dw = kw * scaleX;
+    const dh = kh * scaleY;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.drawImage(keeperReady, cx - dw / 2, footY - dh, dw, dh);
+    ctx.restore();
+  };
+
+  if (!shot || !shot.data) {
+    drawFigureShadows(ctx, baseX + shuffleX, groundY, U, 1, 0);
+    drawReadyAt(baseX + shuffleX, groundY - bounce, 1, breathe, 1);
+    return;
+  }
+
+  const trigger = shot.runupSec - 0.06;
+  const reachDur = shot.flightSec * 0.92 + 0.06;
+  const e = shot.elapsedSec;
+  const startX = baseX + shuffleX * 0.3;
+
+  if (e < trigger) {
+    const pre = clamp01((e - (trigger - 0.25)) / 0.25);
+    const cx = lerp(baseX + shuffleX, startX, pre);
+    drawFigureShadows(ctx, cx, groundY, U, 1 + pre * 0.08, 0);
+    drawReadyAt(cx, groundY - bounce * (1 - pre), 1 + pre * 0.04, breathe * (1 - pre * 0.06), 1);
+    return;
+  }
+
+  const t = (e - trigger) / reachDur;
+  const p = easeOutCubic(t);
+  const landT = clamp01((e - trigger - reachDur) / 0.45);
+  const zone = shot.data.keeperZone || 5;
+  const { nx, ny, col, row } = getZoneNormalized(zone);
+  const target = {
+    x: lerp(goal.left, goal.right, nx),
+    y: lerp(goal.topY, goal.bottomY, ny),
+  };
+
+  if (col !== 1 && keeperDive) {
+    const dir = col === 0 ? -1 : 1;
+    const dw = 2.38 * U;
+    const dh = dw * (keeperDive.height / keeperDive.width);
+    const targetTilt = row === 0 ? -0.34 : 0.07;
+
+    // Parmak uçları görsel merkezine göre (+0.47 * dw, -0.09 * dh) konumunda
+    const tipLx = 0.47 * dw;
+    const tipLy = -0.09 * dh;
+    const rx = tipLx * Math.cos(targetTilt) - tipLy * Math.sin(targetTilt);
+    const ry = tipLx * Math.sin(targetTilt) + tipLy * Math.cos(targetTilt);
+
+    const peakCx = target.x - dir * rx;
+    const peakCy = Math.min(target.y - ry, groundY - 0.36 * dh);
+
+    const startCx = startX;
+    const startCy = groundY - 0.5 * kh;
+
+    let cx = lerp(startCx, peakCx, easeOutQuad(t));
+    let cy =
+      lerp(startCy, peakCy, p) -
+      Math.sin(clamp01(t) * Math.PI) * (row === 0 ? 0.24 : 0.09) * U;
+    let curTilt = lerp(0.18, targetTilt, p);
+
+    if (landT > 0) {
+      const k = easeInOutQuad(landT);
+      cx = peakCx + dir * 0.14 * U * k;
+      cy = lerp(peakCy, groundY - 0.33 * dh, k);
+      curTilt = lerp(targetTilt, 0.03, k);
+    }
+
+    const airborne = Math.max(0, groundY - 0.48 * dh - cy);
+    drawFigureShadows(ctx, cx + dir * 0.25 * U * p, groundY, U, 1 + p * 1.45, airborne);
+
+    // Kalkışın ilk anında ready -> dive yumuşak geçişi
+    const blend = clamp01(t / 0.14);
+    if (blend < 1) {
+      drawReadyAt(lerp(startCx, cx, blend * 0.35), groundY, 1.04, 0.94, 1 - blend);
+    }
+    ctx.save();
+    ctx.globalAlpha = blend;
+    ctx.translate(cx, cy);
+    ctx.scale(dir, 1);
+    ctx.rotate(curTilt);
+    ctx.drawImage(keeperDive, -dw / 2, -dh / 2, dw, dh);
+    ctx.restore();
+    return;
+  }
+
+  if (row === 0) {
+    // Üst orta: dikey sıçrama
+    const jump = t < 1 ? easeOutCubic(t) * 0.56 : lerp(0.56, 0, easeInOutQuad(landT));
+    drawFigureShadows(ctx, startX, groundY, U, 1, jump * U);
+    drawReadyAt(startX, groundY - jump * U, 1, 1 + clamp01(t) * 0.07, 1);
+    return;
+  }
+
+  // Alt orta: çökerek kapatma
+  const dropK = t < 1 ? p : lerp(1, 0.25, easeInOutQuad(landT));
+  drawFigureShadows(ctx, startX, groundY, U, 1 + dropK * 0.55, 0);
+  drawReadyAt(startX, groundY, lerp(1, 1.12, dropK), lerp(1, 0.8, dropK), 1);
+}
+
+function drawPhotorealShooter(ctx, L, time, shot, shooterName, shooterColor, shooterReady, shooterKick) {
+  const U0 = L.U2;
+  const startX = L.ballX - 0.88 * U0;
+  const startG = L.spotY + 0.32 * U0;
+  const plantX = L.ballX - 0.24 * U0;
+  const plantG = L.spotY + 0.06 * U0;
+
+  let gx = startX;
+  let gy = startG;
+  let scaleK = 1.05;
+  let runTilt = Math.sin(time * 1.3) * 0.01;
+  let breatheY = 1 + Math.sin(time * 2.1) * 0.008;
+  let kickMix = 0;
+
+  if (shot && shot.data) {
+    const e = shot.elapsedSec;
+    const R = shot.runupSec;
+    const a = easeInOutQuad(clamp01(e / Math.max(0.2, R - 0.14)));
+    gx = lerp(startX, plantX, a);
+    gy = lerp(startG, plantG, a);
+    scaleK = lerp(1.05, 1.0, a);
+
+    if (e < R - 0.18) {
+      const phi = e * ((Math.PI * 2 * 2.4) / Math.max(0.3, R));
+      gy -= Math.abs(Math.cos(phi)) * 0.04 * U0;
+      runTilt = Math.sin(phi) * 0.045;
+      breatheY = 0.985;
+    } else {
+      const enter = clamp01((e - (R - 0.18)) / 0.11);
+      const exit = clamp01((e - (R + 0.78)) / 0.45);
+      kickMix = shooterKick ? enter * (1 - exit) : 0;
+      runTilt = lerp(0, -0.02, kickMix);
+      breatheY = 1;
+    }
+  }
+
+  const U = U0 * scaleK;
+  const sh = 1.84 * U;
+  drawFigureShadows(ctx, gx, gy, U, 1 + kickMix * 0.25, 0);
+
+  if (kickMix < 0.99 && shooterReady) {
+    const rw = sh * (shooterReady.width / shooterReady.height);
+    const dh = sh * breatheY;
+    ctx.save();
+    ctx.globalAlpha = 1 - kickMix;
+    ctx.translate(gx, gy);
+    ctx.rotate(runTilt);
+    ctx.drawImage(shooterReady, -rw / 2, -dh, rw, dh);
+    ctx.restore();
+  }
+
+  if (kickMix > 0.01 && shooterKick) {
+    const kw = sh * (shooterKick.width / shooterKick.height);
+    ctx.save();
+    ctx.globalAlpha = kickMix;
+    // Destek ayağı shooter_kick görselinin yatay 0.509 oranında
+    ctx.drawImage(shooterKick, gx - kw * 0.509, gy - sh, kw, sh);
+    ctx.restore();
+  }
+
+  drawShooterTag(ctx, shooterName, shooterColor, gx - 0.34 * U, gy - 1.48 * U, U);
+}
+
 /* ============================== BİLEŞEN ============================== */
 export default function StadiumCanvas({ gameState, transparent = false, onShotKick, onShotImpact }) {
   const canvasRef = useRef(null);
   const stateRef = useRef(gameState);
   const callbacksRef = useRef({ onShotKick, onShotImpact });
-  const assetsRef = useRef({ stands: null, ball: null, keeper: null });
+  const assetsRef = useRef({
+    stands: null,
+    keeperReady: null,
+    keeperDive: null,
+    shooterReady: null,
+    shooterKick: null,
+    ball: null,
+  });
   const bgDirtyRef = useRef(true);
 
   stateRef.current = gameState;
@@ -2017,18 +2201,12 @@ export default function StadiumCanvas({ gameState, transparent = false, onShotKi
       drawGoalFrame(ctx, L);
 
       // ---- Kaleci ----
-      const kp = computeKeeperPose(L, anim.time, phase, anim.shot);
-      drawFigureShadows(ctx, kp.shadowX, kp.groundY, L.U, kp.spread, kp.airborne);
-      const customKeeper = assetsRef.current.keeper;
-      if (customKeeper) {
-        ctx.save();
-        ctx.translate(kp.pose.x, kp.pose.y + 0.75 * L.U);
-        ctx.rotate(kp.pose.rot * 0.8);
-        const kh = 1.9 * L.U;
-        const kw = (customKeeper.width / customKeeper.height) * kh;
-        ctx.drawImage(customKeeper, -kw / 2, -kh, kw, kh);
-        ctx.restore();
+      const { keeperReady, keeperDive, shooterReady, shooterKick } = assetsRef.current;
+      if (keeperReady) {
+        drawPhotorealKeeper(ctx, L, anim.time, phase, anim.shot, keeperReady, keeperDive);
       } else {
+        const kp = computeKeeperPose(L, anim.time, phase, anim.shot);
+        drawFigureShadows(ctx, kp.shadowX, kp.groundY, L.U, kp.spread, kp.airborne);
         drawFigure(ctx, solveFigure(kp.pose), KEEPER_KIT, 'front');
       }
 
@@ -2044,11 +2222,15 @@ export default function StadiumCanvas({ gameState, transparent = false, onShotKi
       if (showShooter && shooterName) {
         const color =
           anim.shot?.data?.shooterColor || state?.currentShooterColor || state?.lastResult?.shooterColor || '#38bdf8';
-        const sp = computeShooterPose(L, anim.time, anim.shot);
-        drawFigureShadows(ctx, sp.pose.x, sp.groundY, sp.U, 1, 0);
-        const SJ = solveFigure(sp.pose);
-        drawFigure(ctx, SJ, shooterKitFor(shooterName, color), 'back');
-        drawShooterTag(ctx, shooterName, color, SJ.shL.x - 0.22 * sp.U, SJ.shL.y, sp.U);
+        if (shooterReady) {
+          drawPhotorealShooter(ctx, L, anim.time, anim.shot, shooterName, color, shooterReady, shooterKick);
+        } else {
+          const sp = computeShooterPose(L, anim.time, anim.shot);
+          drawFigureShadows(ctx, sp.pose.x, sp.groundY, sp.U, 1, 0);
+          const SJ = solveFigure(sp.pose);
+          drawFigure(ctx, SJ, shooterKitFor(shooterName, color), 'back');
+          drawShooterTag(ctx, shooterName, color, SJ.shL.x - 0.22 * sp.U, SJ.shL.y, sp.U);
+        }
       }
 
       // ---- Parçacıklar ----
