@@ -1,180 +1,214 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import ControlSidebar from '../components/ControlSidebar.jsx';
 import GoalGridButtons from '../components/GoalGridButtons.jsx';
-import { createPanelSocket } from '../lib/socket.js';
-
-const STORAGE_KEY = 'kick_penalty_panel_secret';
+import { createDisplaySocket } from '../lib/socket.js';
 
 export default function PanelPage() {
-  const [secretInput, setSecretInput] = useState(() => {
-    try {
-      return localStorage.getItem(STORAGE_KEY) || '';
-    } catch {
-      return '';
-    }
-  });
-  const [activeSecret, setActiveSecret] = useState(() => {
-    try {
-      return localStorage.getItem(STORAGE_KEY) || '';
-    } catch {
-      return '';
-    }
-  });
-  const [remember, setRemember] = useState(true);
-  const [authenticated, setAuthenticated] = useState(false);
-  const [authError, setAuthError] = useState('');
-  const [state, setState] = useState(null);
-  const [channelUrl, setChannelUrl] = useState('https://kick.com/pristagna');
-  const [simUser, setSimUser] = useState('TestIzleyici');
+  const [connected, setConnected] = useState(false);
+  const [gameState, setGameState] = useState(null);
+  const [channelInput, setChannelInput] = useState('https://kick.com/pristagna');
+  const [connectingChannel, setConnectingChannel] = useState(false);
+  const [actionError, setActionError] = useState('');
 
   const socketRef = useRef(null);
+  const heldKeysRef = useRef({ left: false, right: false, up: false });
 
   useEffect(() => {
-    if (!activeSecret) return;
-    const socket = createPanelSocket(activeSecret);
+    const socket = createDisplaySocket();
     socketRef.current = socket;
 
-    socket.on('panel:authenticated', () => {
-      setAuthenticated(true);
-      setAuthError('');
-    });
-    socket.on('panel:auth_error', ({ message }) => {
-      setAuthenticated(false);
-      setAuthError(message || 'Hatalı panel şifresi.');
-      setActiveSecret('');
-    });
-    socket.on('panel:state', ({ state: next }) => {
-      if (next) setState(next);
+    socket.on('connect', () => setConnected(true));
+    socket.on('disconnect', () => setConnected(false));
+    socket.on('display:state', ({ state }) => {
+      if (state) setGameState(state);
     });
 
     return () => {
       socket.disconnect();
       socketRef.current = null;
     };
-  }, [activeSecret]);
-
-  const emit = useCallback((ev, payload = {}) => {
-    socketRef.current?.emit(ev, payload);
   }, []);
 
-  if (!authenticated) {
-    return (
-      <div className="panel-page">
-        <div className="panel-auth-wrap">
-          <form
-            className="panel-auth-card"
-            onSubmit={(e) => {
-              e.preventDefault();
-              const s = secretInput.trim();
-              if (!s) return;
-              if (remember) localStorage.setItem(STORAGE_KEY, s);
-              setActiveSecret(s);
-            }}
-          >
-            <h1 style={{ margin: '0 0 8px', fontFamily: 'var(--font-display)', fontSize: 30 }}>
-              Mobil / 2. Ekran Paneli
-            </h1>
-            <p className="sb-hint" style={{ marginBottom: 16 }}>
-              Oyunu doğrudan ana ekrandan (<Link to="/" style={{ color: 'var(--lime)' }}>/</Link>)
-              yönetebilir veya buradan şifreyle uzaktan kontrol edebilirsiniz.
-            </p>
-            {authError && <div className="sb-error" style={{ marginBottom: 12 }}>{authError}</div>}
-            <input
-              type="password"
-              className="sb-input"
-              placeholder="PANEL_SECRET şifresi"
-              value={secretInput}
-              onChange={(e) => setSecretInput(e.target.value)}
-              style={{ marginBottom: 12 }}
-            />
-            <label className="sb-check-row" style={{ marginBottom: 16 }}>
-              <span className="sb-hint">Şifreyi hatırla</span>
-              <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
-            </label>
-            <button type="submit" className="sb-btn-lime">
-              Giriş Yap
-            </button>
-          </form>
-        </div>
-      </div>
-    );
-  }
+  const emitAction = useCallback((event, payload = {}, cb) => {
+    const socket = socketRef.current;
+    if (!socket || !socket.connected) {
+      setActionError('Sunucu bağlantısı bekleniyor...');
+      return;
+    }
+    socket.emit(event, payload, (res) => {
+      if (res && !res.ok && res.error) setActionError(res.error);
+      else setActionError('');
+      if (typeof cb === 'function') cb(res);
+    });
+  }, []);
+
+  const handleStart = useCallback(
+    (e) => {
+      if (e) e.preventDefault();
+      setConnectingChannel(true);
+      emitAction('game:start', { channelUrl: channelInput }, () => {
+        setConnectingChannel(false);
+      });
+    },
+    [emitAction, channelInput]
+  );
+
+  const handleSkipJoin = useCallback(() => {
+    emitAction('game:skip_join');
+  }, [emitAction]);
+
+  const handleReset = useCallback(() => {
+    emitAction('game:reset');
+  }, [emitAction]);
+
+  const handleSetting = useCallback(
+    (patch) => {
+      emitAction('game:update_settings', patch);
+    },
+    [emitAction]
+  );
+
+  const handleDive = useCallback(
+    (zone) => {
+      emitAction('game:dive', { zone });
+    },
+    [emitAction]
+  );
+
+  // Ek sekmeden de tüm klavye kısayolları (Boşluk, ← ↑ →, A W D, 1–6, R) çalışır
+  useEffect(() => {
+    const computeZone = () => {
+      const { left, right, up } = heldKeysRef.current;
+      if (left && up) return 1;
+      if (right && up) return 3;
+      if (up) return 2;
+      if (left) return 4;
+      if (right) return 6;
+      return 5;
+    };
+
+    const onKeyDown = (e) => {
+      const tag = e.target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      const phase = gameState?.phase || 'IDLE';
+      const key = e.key.toLowerCase();
+
+      if (e.code === 'Space') {
+        e.preventDefault();
+        if (phase === 'IDLE' || phase === 'MATCH_OVER') handleStart();
+        else if (phase === 'JOIN_QUEUE') handleSkipJoin();
+        return;
+      }
+      if (key === 'r') {
+        e.preventDefault();
+        handleReset();
+        return;
+      }
+      if (phase === 'RUNUP' || phase === 'SHOOTER_TURN') {
+        if (key >= '1' && key <= '6') {
+          e.preventDefault();
+          handleDive(Number(key));
+          return;
+        }
+        let changed = false;
+        if (e.key === 'ArrowLeft' || key === 'a') {
+          heldKeysRef.current.left = true;
+          changed = true;
+        } else if (e.key === 'ArrowRight' || key === 'd') {
+          heldKeysRef.current.right = true;
+          changed = true;
+        } else if (e.key === 'ArrowUp' || key === 'w') {
+          heldKeysRef.current.up = true;
+          changed = true;
+        }
+        if (changed) {
+          e.preventDefault();
+          handleDive(computeZone());
+        }
+      }
+    };
+
+    const onKeyUp = (e) => {
+      const key = e.key.toLowerCase();
+      if (e.key === 'ArrowLeft' || key === 'a') heldKeysRef.current.left = false;
+      if (e.key === 'ArrowRight' || key === 'd') heldKeysRef.current.right = false;
+      if (e.key === 'ArrowUp' || key === 'w') heldKeysRef.current.up = false;
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, [gameState?.phase, handleStart, handleSkipJoin, handleReset, handleDive]);
+
+  const score = gameState?.score || { chatGoals: 0, keeperSaves: 0 };
 
   return (
-    <div className="panel-page">
-      <div className="panel-container">
-        <div className="panel-card" style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap' }}>
-          <strong style={{ fontFamily: 'var(--font-display)', fontSize: 24 }}>
-            KALECİ UZAKTAN KONTROL ({state?.phase || 'IDLE'})
-          </strong>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <Link to="/" className="fos-pill-btn">Ana Ekran (/)</Link>
-            <button type="button" className="fos-pill-btn" onClick={() => emit('game:start', { channelUrl })}>
-              Başlat
-            </button>
-            <button type="button" className="fos-pill-btn" onClick={() => emit('game:skip_join')}>
-              Hemen Başla
-            </button>
-          </div>
-        </div>
+    <div className="panel-standalone-page">
+      <div className="panel-standalone-shell">
+        <ControlSidebar
+          gameState={gameState}
+          channelInput={channelInput}
+          onChannelInputChange={setChannelInput}
+          onStart={handleStart}
+          onSkipJoin={handleSkipJoin}
+          onReset={handleReset}
+          onSettingChange={handleSetting}
+          connectingChannel={connectingChannel}
+          actionError={actionError}
+          standalone
+        />
 
-        <div className="panel-card">
-          <div className="sb-label">Kick Kanal Linki</div>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <input
-              type="text"
-              className="sb-input"
-              value={channelUrl}
-              onChange={(e) => setChannelUrl(e.target.value)}
-            />
-            <button
-              type="button"
-              className="sb-btn-lime"
-              style={{ width: 'auto', padding: '0 18px' }}
-              onClick={() => emit('game:connect_kick', { channelUrl })}
-            >
-              Bağlan
-            </button>
-          </div>
-        </div>
-
-        <div className="panel-card">
-          <div className="sb-label">Canlı Kaleci Dalışı (1–6)</div>
-          <GoalGridButtons
-            selectedZone={state?.keeperDiveZone}
-            onSelect={(zone) => emit('game:dive', { zone })}
-          />
-        </div>
-
-        <div className="panel-card">
-          <div className="sb-label">Test Simülasyonu</div>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <input
-              type="text"
-              className="sb-input"
-              value={simUser}
-              onChange={(e) => setSimUser(e.target.value)}
-            />
-            <button
-              type="button"
-              className="sb-btn-secondary"
-              style={{ width: 'auto' }}
-              onClick={() => emit('game:simulate_chat', { username: simUser, content: 'join' })}
-            >
-              Sahte join
-            </button>
-          </div>
-        </div>
-
-        <div className="panel-card">
-          <div className="sb-label">Canlı Chat Logu (Son 25)</div>
-          <div className="chat-log-box">
-            {(state?.chatLog || []).slice().reverse().map((m) => (
-              <div key={m.id}>
-                <strong>{m.username}:</strong> {m.content}{' '}
-                {m.note && <span style={{ color: 'var(--lime)' }}>({m.note})</span>}
+        <div className="panel-standalone-right">
+          <div className="panel-card">
+            <div className="sb-label">
+              <span>Canlı Maç Durumu</span>
+              <span className="sb-val-lime">
+                {connected ? `● ${gameState?.phase || 'IDLE'}` : 'Bağlanıyor...'}
+              </span>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+              <div className="fos-score-pill tabular">
+                <span className="fos-score-chat">{score.chatGoals}</span>
+                <span className="fos-score-sep">:</span>
+                <span className="fos-score-keeper">{score.keeperSaves}</span>
               </div>
-            ))}
+              <div style={{ textAlign: 'right' }}>
+                <div className="sb-hint">Topun Başında</div>
+                <div style={{ fontWeight: 700, fontSize: 16 }}>
+                  {gameState?.currentShooter || '—'}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="panel-card">
+            <div className="sb-label">
+              <span>Hızlı Kaleci Dalışı (Dokunmatik / Klavye)</span>
+              <span className="sb-hint">← ↑ → · A W D · 1–6</span>
+            </div>
+            <GoalGridButtons
+              selectedZone={gameState?.keeperDiveZone}
+              onSelect={handleDive}
+            />
+          </div>
+
+          <div className="panel-card">
+            <div className="sb-label">Canlı Chat Logu (Son 25)</div>
+            <div className="chat-log-box">
+              {(gameState?.chatLog || []).length === 0 ? (
+                <span className="sb-hint">Henüz chat mesajı gelmedi.</span>
+              ) : (
+                [...(gameState?.chatLog || [])].reverse().map((m) => (
+                  <div key={m.id}>
+                    <strong>{m.username}:</strong> {m.content}{' '}
+                    {m.note && <span style={{ color: 'var(--lime)' }}>({m.note})</span>}
+                  </div>
+                ))
+              )}
+            </div>
           </div>
         </div>
       </div>

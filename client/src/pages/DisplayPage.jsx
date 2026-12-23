@@ -1,17 +1,19 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import StadiumCanvas from '../components/StadiumCanvas.jsx';
+import ControlSidebar from '../components/ControlSidebar.jsx';
 import { createDisplaySocket } from '../lib/socket.js';
 import { soundEngine } from '../lib/soundEngine.js';
 
 export default function DisplayPage() {
   const [searchParams] = useSearchParams();
   const transparent = searchParams.get('transparent') === '1';
+  const hideSidebarByQuery = searchParams.get('sidebar') === '0';
 
   const [connected, setConnected] = useState(false);
   const [gameState, setGameState] = useState(null);
   const [audioEnabled, setAudioEnabled] = useState(false);
-  const [sidebarOpen, setSidebarOpen] = useState(!transparent);
+  const [sidebarOpen, setSidebarOpen] = useState(!transparent && !hideSidebarByQuery);
   const [remainingMs, setRemainingMs] = useState(null);
 
   const [channelInput, setChannelInput] = useState('https://kick.com/pristagna');
@@ -515,168 +517,19 @@ export default function DisplayPage() {
         )}
       </main>
 
-      {/* SAĞ: GİZLENEBİLİR KONTROL KENAR ÇUBUĞU (Fun on Stream stili) */}
+      {/* SAĞ: GİZLENEBİLİR KONTROL KENAR ÇUBUĞU (Ayrı sekmede /panel olarak da açılabilir) */}
       {!transparent && sidebarOpen && (
-        <aside className="fos-sidebar">
-          <form className="sb-section" onSubmit={handleStart}>
-            <label className="sb-label" htmlFor="kick-channel-input">
-              <span>Kanalın</span>
-              {kickChat?.connected && (
-                <span className="sb-val-lime">● {kickChat.channelName}</span>
-              )}
-            </label>
-            <input
-              id="kick-channel-input"
-              type="text"
-              className="sb-input"
-              placeholder="kick.com/pristagna"
-              value={channelInput}
-              onChange={(e) => setChannelInput(e.target.value)}
-            />
-            <span className="sb-hint">
-              Kick kanal linkini yapıştır, ör. kick.com/pristagna
-            </span>
-            <button type="submit" className="sb-btn-lime" disabled={connectingChannel}>
-              {connectingChannel ? 'Bağlanıyor...' : 'Başlat'}
-            </button>
-            {actionError && <div className="sb-error">{actionError}</div>}
-          </form>
-
-          <div className="sb-section">
-            <label className="sb-check-row">
-              <div>
-                <div className="sb-label">Test modu (Botlar)</div>
-                <div className="sb-hint">
-                  Botlar katılıp şut çeker, chat olmadan deneyebilirsin.
-                </div>
-              </div>
-              <input
-                type="checkbox"
-                checked={Boolean(settings.botMode)}
-                onChange={(e) => handleSetting({ botMode: e.target.checked })}
-              />
-            </label>
-          </div>
-
-          <div className="sb-section">
-            <label className="sb-label" htmlFor="sb-join-cmd">
-              Katılma komutu
-            </label>
-            <input
-              id="sb-join-cmd"
-              type="text"
-              className="sb-input"
-              value={settings.joinCommand}
-              onChange={(e) => handleSetting({ joinCommand: e.target.value })}
-            />
-
-            <label className="sb-label">
-              <span>Katılma süresi</span>
-              <span className="sb-val-lime tabular">{settings.joinDurationSec} sn</span>
-            </label>
-            <input
-              type="range"
-              className="sb-range"
-              min={5}
-              max={60}
-              step={5}
-              value={settings.joinDurationSec}
-              onChange={(e) => handleSetting({ joinDurationSec: Number(e.target.value) })}
-            />
-
-            <label className="sb-label">
-              <span>En fazla oyuncu</span>
-              <span className="sb-val-lime tabular">{settings.maxPlayers}</span>
-            </label>
-            <input
-              type="range"
-              className="sb-range"
-              min={2}
-              max={30}
-              step={1}
-              value={settings.maxPlayers}
-              onChange={(e) => handleSetting({ maxPlayers: Number(e.target.value) })}
-            />
-          </div>
-
-          <div className="sb-section">
-            <label className="sb-label">
-              <span>Şut hızı</span>
-              <span className="sb-val-lime tabular">
-                {Number(settings.shotSpeed).toFixed(1)}×
-              </span>
-            </label>
-            <input
-              type="range"
-              className="sb-range"
-              min={0.5}
-              max={2.0}
-              step={0.1}
-              value={settings.shotSpeed}
-              onChange={(e) => handleSetting({ shotSpeed: Number(e.target.value) })}
-            />
-            <div className="sb-range-labels">
-              <span>YAVAŞ</span>
-              <span>HIZLI</span>
-            </div>
-
-            <label className="sb-label">
-              <span>Şut süresi</span>
-              <span className="sb-val-lime tabular">{settings.shotDurationSec} sn</span>
-            </label>
-            <input
-              type="range"
-              className="sb-range"
-              min={4}
-              max={30}
-              step={1}
-              value={settings.shotDurationSec}
-              onChange={(e) => handleSetting({ shotDurationSec: Number(e.target.value) })}
-            />
-          </div>
-
-          <div className="sb-section">
-            <div className="sb-label">Tuşlar</div>
-            <div className="sb-keys-list">
-              <span>Boşluk: başlat / beklemeyi geç</span>
-              <span>← ↑ → ya da A W D: kaleci uç</span>
-              <span>1–6: doğrudan köşeye uç</span>
-              <span>R: yeni oyun · M: ses aç/kapat</span>
-            </div>
-            <button type="button" className="sb-btn-secondary" onClick={handleReset}>
-              Yeni oyun
-            </button>
-          </div>
-
-          <div className="sb-section">
-            <div className="sb-label">
-              <span>Sıra</span>
-              <span className="sb-val-lime tabular">{queue.length}</span>
-            </div>
-            <div className="sb-queue-list">
-              {queue.length === 0 ? (
-                <span className="sb-hint">Henüz katılan oyuncu yok.</span>
-              ) : (
-                queue.map((p, idx) => (
-                  <div
-                    key={`${p.key}-${idx}`}
-                    className={`sb-queue-item ${
-                      idx === gameState?.currentIndex ? 'active' : ''
-                    }`}
-                  >
-                    <span>
-                      {idx === gameState?.currentIndex ? '▶ ' : `${idx + 1}. `}
-                      <span style={{ color: p.color }}>{p.username}</span>
-                    </span>
-                    <span>
-                      {p.status === 'GOAL' ? '⚽' : p.status === 'SAVE' ? '🧤' : ''}
-                    </span>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        </aside>
+        <ControlSidebar
+          gameState={gameState}
+          channelInput={channelInput}
+          onChannelInputChange={setChannelInput}
+          onStart={handleStart}
+          onSkipJoin={handleSkipJoin}
+          onReset={handleReset}
+          onSettingChange={handleSetting}
+          connectingChannel={connectingChannel}
+          actionError={actionError}
+        />
       )}
     </div>
   );
