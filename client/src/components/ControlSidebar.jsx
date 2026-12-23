@@ -15,6 +15,7 @@ export default function ControlSidebar({
 }) {
   const phase = gameState?.phase || 'IDLE';
   const settings = gameState?.settings || {
+    gameMode: 'classic',
     joinCommand: 'join',
     joinDurationSec: 20,
     maxPlayers: 10,
@@ -22,6 +23,8 @@ export default function ControlSidebar({
     shotDurationSec: 10,
     botMode: false,
   };
+  const selectedMode = settings.gameMode || 'classic';
+  const isMidMatch = phase !== 'IDLE' && phase !== 'MATCH_OVER';
   const queue = gameState?.queue || [];
   const kickChat = gameState?.kickChat || null;
 
@@ -84,6 +87,40 @@ export default function ControlSidebar({
 
         {actionError && <div className="sb-error">{actionError}</div>}
       </form>
+
+      <div className="sb-section">
+        <div className="sb-label">
+          <span>Oyun Modu</span>
+          <span className="sb-val-lime">
+            {selectedMode === 'reverse' ? 'Yayıncı Şutör' : 'Yayıncı Kaleci'}
+          </span>
+        </div>
+        <div className="sb-mode-grid">
+          <button
+            type="button"
+            className={`sb-mode-btn ${selectedMode === 'classic' ? 'active' : ''}`}
+            onClick={() => onSettingChange({ gameMode: 'classic' })}
+          >
+            <span>🧤 Klasik</span>
+            <small>Sen Kaleci • Chat Şutör</small>
+          </button>
+          <button
+            type="button"
+            className={`sb-mode-btn ${selectedMode === 'reverse' ? 'active' : ''}`}
+            onClick={() => onSettingChange({ gameMode: 'reverse' })}
+          >
+            <span>⚽ Ters Mod</span>
+            <small>Sen Şutör • Chat Kaleci</small>
+          </button>
+        </div>
+        <div className="sb-hint">
+          {isMidMatch && gameState?.gameMode !== selectedMode
+            ? 'Mod değişikliği bir sonraki Başlat / Yeni oyunda aktif olur.'
+            : selectedMode === 'reverse'
+              ? 'Chate join yazanlar sırayla kaleci olur; sen 1–6 seçip şut çekersin.'
+              : 'Chate join yazanlar sırayla şut çeker; sen 1–6 seçip kaleyi korursun.'}
+        </div>
+      </div>
 
       <div className="sb-section">
         <label className="sb-check-row">
@@ -182,7 +219,7 @@ export default function ControlSidebar({
         <div className="sb-label">Kısayollar</div>
         <div className="sb-keys-list">
           <span>Boşluk: başlat / beklemeyi geç</span>
-          <span>1–6: kaleci köşesini seçip kilitle</span>
+          <span>1–6: gizli köşe seçip kilitle</span>
           <span>R: yeni oyun</span>
         </div>
         <button type="button" className="sb-btn-secondary" onClick={onReset}>

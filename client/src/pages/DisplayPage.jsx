@@ -114,17 +114,23 @@ export default function DisplayPage() {
   }, []);
 
   const phase = gameState?.phase || 'IDLE';
+  const gameMode = gameState?.gameMode || gameState?.settings?.gameMode || 'classic';
+  const isReverse = gameMode === 'reverse';
   const settings = gameState?.settings || {
+    gameMode: 'classic',
     joinCommand: 'join',
     joinDurationSec: 20,
     shotDurationSec: 10,
     maxPlayers: 10,
     botMode: false,
   };
-  const score = gameState?.score || { chatGoals: 0, keeperSaves: 0, misses: 0 };
+  const score = gameState?.score || { chatGoals: 0, keeperSaves: 0, streamerGoals: 0, chatSaves: 0, misses: 0 };
   const queue = gameState?.queue || [];
   const kickChat = gameState?.kickChat || null;
   const remainingSec = remainingMs !== null ? Math.ceil(remainingMs / 1000) : null;
+
+  const leftScore = isReverse ? score.streamerGoals || 0 : score.chatGoals || 0;
+  const rightScore = isReverse ? score.chatSaves || 0 : score.keeperSaves || 0;
 
   const totalTimerMs =
     phase === 'JOIN_QUEUE'
@@ -136,8 +142,13 @@ export default function DisplayPage() {
       : 0;
   const isUrgent = remainingMs !== null && remainingMs <= 3000;
 
-  const winnerTitle =
-    score.chatGoals > score.keeperSaves
+  const winnerTitle = isReverse
+    ? score.chatSaves > score.streamerGoals
+      ? 'CHAT KAZANDI!'
+      : score.streamerGoals > score.chatSaves
+        ? 'YAYINCI KAZANDI!'
+        : 'BERABERE!'
+    : score.chatGoals > score.keeperSaves
       ? 'CHAT KAZANDI!'
       : score.keeperSaves > score.chatGoals
         ? 'KALECİ KAZANDI!'
@@ -156,8 +167,10 @@ export default function DisplayPage() {
       return undefined;
     }
 
+    const goalsAgainstKeeper = isReverse ? score.streamerGoals || 0 : score.chatGoals || 0;
+    const savesByKeeper = isReverse ? score.chatSaves || 0 : score.keeperSaves || 0;
     const keeperLosing =
-      score.chatGoals > score.keeperSaves && phase !== 'IDLE' && phase !== 'JOIN_QUEUE';
+      goalsAgainstKeeper > savesByKeeper && phase !== 'IDLE' && phase !== 'JOIN_QUEUE';
 
     if (!keeperLosing) {
       soundEngine.stopLosingChant(0.8);
@@ -178,7 +191,16 @@ export default function DisplayPage() {
 
     soundEngine.startLosingChant(0.38);
     return undefined;
-  }, [audioEnabled, phase, score.chatGoals, score.keeperSaves, gameState?.lastResult?.outcome]);
+  }, [
+    audioEnabled,
+    phase,
+    isReverse,
+    score.chatGoals,
+    score.keeperSaves,
+    score.streamerGoals,
+    score.chatSaves,
+    gameState?.lastResult?.outcome,
+  ]);
 
   return (
     <div className={`arena-layout ${transparent ? 'is-transparent' : ''}`}>
@@ -204,17 +226,18 @@ export default function DisplayPage() {
                       ? 'CANLI YAYIN'
                       : 'BAĞLANIYOR'}
               </span>
+              {isReverse && <span className="scorebug-mode-pill">TERS MOD</span>}
             </div>
 
             <div className="scorebug-teams">
               <div className="scorebug-side">
-                <span className="scorebug-side-tag">CHAT</span>
-                <span className="scorebug-num chat tabular">{score.chatGoals}</span>
+                <span className="scorebug-side-tag">{isReverse ? 'YAYINCI' : 'CHAT'}</span>
+                <span className="scorebug-num chat tabular">{leftScore}</span>
               </div>
               <div className="scorebug-dash" />
               <div className="scorebug-side">
-                <span className="scorebug-num keeper tabular">{score.keeperSaves}</span>
-                <span className="scorebug-side-tag">KALECİ</span>
+                <span className="scorebug-num keeper tabular">{rightScore}</span>
+                <span className="scorebug-side-tag">{isReverse ? 'CHAT' : 'KALECİ'}</span>
               </div>
             </div>
 
@@ -250,16 +273,16 @@ export default function DisplayPage() {
 
         {/* ORTA ALAN: EĞİK TV EŞLEŞME ŞERİDİ + SONUÇ BANNERI */}
         <div className="tv-center-stage">
-          {isActiveShotPhase && gameState?.currentShooter && (
+          {isActiveShotPhase && (gameState?.currentPlayer || gameState?.currentShooter) && (
             <div className="matchup-ribbon">
               <div className="ribbon-side shooter">
                 <span className="ribbon-role">TOPUN BAŞINDA</span>
-                <span className="ribbon-name">{gameState.currentShooter}</span>
+                <span className="ribbon-name">{gameState?.currentShooter || 'YAYINCI'}</span>
               </div>
               <div className="ribbon-vs">VS</div>
               <div className="ribbon-side keeper">
                 <span className="ribbon-role">KALECİ</span>
-                <span className="ribbon-name">YAYINCI</span>
+                <span className="ribbon-name">{gameState?.currentKeeper || 'YAYINCI'}</span>
               </div>
             </div>
           )}
@@ -278,9 +301,14 @@ export default function DisplayPage() {
                 {gameState.lastResult.outcome === 'GOAL' ? 'GOOOL!' : 'KURTARIŞ!'}
               </div>
               <div className="result-sub-meta">
-                <div className="result-player-name">{gameState.lastResult.shooter}</div>
+                <div className="result-player-name">
+                  {gameState.lastResult.mode === 'reverse'
+                    ? `Kaleci: ${gameState.lastResult.keeper}`
+                    : gameState.lastResult.shooter}
+                </div>
                 <div className="result-zone-desc">
-                  Şut: {ZONE_NAMES[gameState.lastResult.shotZone]} • Kaleci:{' '}
+                  Şut ({gameState.lastResult.shooter}): {ZONE_NAMES[gameState.lastResult.shotZone]} •
+                  Kaleci ({gameState.lastResult.keeper || 'YAYINCI'}):{' '}
                   {ZONE_NAMES[gameState.lastResult.keeperZone]}
                 </div>
               </div>
@@ -294,21 +322,29 @@ export default function DisplayPage() {
             <div className="lower-status-left">
               {phase === 'KEEPER_PICK' && (
                 <>
-                  <span className="phase-chip keeper">KALECİ SEÇİMİ</span>
+                  <span className={`phase-chip ${isReverse ? 'shooter' : 'keeper'}`}>
+                    {isReverse ? 'ŞUT SEÇİMİ' : 'KALECİ SEÇİMİ'}
+                  </span>
                   <span className="lower-status-msg">
-                    Yayıncı nereye atlayacağını seçiyor...
+                    {isReverse
+                      ? 'Yayıncı nereye şut çekeceğini seçiyor...'
+                      : 'Yayıncı nereye atlayacağını seçiyor...'}
                   </span>
                 </>
               )}
 
               {phase === 'SHOOTER_TURN' && (
                 <>
-                  <span className="phase-chip shooter">ŞUT SÜRESİ</span>
+                  <span className={`phase-chip ${isReverse ? 'keeper' : 'shooter'}`}>
+                    {isReverse ? 'KALECİ SÜRESİ' : 'ŞUT SÜRESİ'}
+                  </span>
                   <span className="lower-status-msg">
-                    <strong style={{ color: gameState?.currentShooterColor || '#fff' }}>
-                      {gameState?.currentShooter}
+                    <strong style={{ color: (isReverse ? gameState?.currentKeeperColor : gameState?.currentShooterColor) || '#fff' }}>
+                      {isReverse ? gameState?.currentKeeper : gameState?.currentShooter}
                     </strong>{' '}
-                    nereye vuracağını seçiyor... (Chat&apos;e 1–6 yaz)
+                    {isReverse
+                      ? "nereye atlayacağını seçiyor... (Chat'e 1–6 yaz)"
+                      : "nereye vuracağını seçiyor... (Chat'e 1–6 yaz)"}
                   </span>
                   {remainingSec !== null && (
                     <span className={`lower-timer-pill tabular ${isUrgent ? 'urgent' : ''}`}>
@@ -323,6 +359,7 @@ export default function DisplayPage() {
                   <span className="phase-chip runup">KOŞU</span>
                   <span className="lower-status-msg">
                     <strong>{gameState?.currentShooter}</strong> topa koşuyor!
+                    {isReverse && gameState?.currentKeeper ? ` (Kalede: ${gameState.currentKeeper})` : ''}
                   </span>
                 </>
               )}
@@ -390,7 +427,9 @@ export default function DisplayPage() {
       {phase === 'JOIN_QUEUE' && (
         <div className="studio-overlay">
           <div className="studio-card">
-            <span className="studio-kicker">KATILIM AÇIK</span>
+            <span className="studio-kicker">
+              {isReverse ? 'KATILIM AÇIK • TERS MOD (CHAT KALECİ)' : 'KATILIM AÇIK'}
+            </span>
             <h2 className="studio-title emerald">
               CHATE &ldquo;{settings.joinCommand.toUpperCase()}&rdquo; YAZ!
             </h2>
@@ -398,7 +437,8 @@ export default function DisplayPage() {
               {remainingSec !== null ? `${remainingSec} sn` : ''}
             </div>
             <p className="studio-sub tabular">
-              Sırada <strong>{queue.length}</strong> / {settings.maxPlayers} oyuncu hazır
+              Sırada <strong>{queue.length}</strong> / {settings.maxPlayers}{' '}
+              {isReverse ? 'kaleci adayı hazır (Yayıncı şut çekecek)' : 'oyuncu hazır'}
             </p>
 
             {queue.length > 0 && (
@@ -427,26 +467,36 @@ export default function DisplayPage() {
       {phase === 'MATCH_OVER' && (
         <div className="studio-overlay">
           <div className="studio-card">
-            <span className="studio-kicker">MAÇ SONU İSTATİSTİĞİ</span>
+            <span className="studio-kicker">
+              {isReverse ? 'MAÇ SONU İSTATİSTİĞİ • TERS MOD' : 'MAÇ SONU İSTATİSTİĞİ'}
+            </span>
             <h2
               className={`studio-title ${
-                score.keeperSaves > score.chatGoals ? 'sky' : 'emerald'
+                isReverse
+                  ? score.streamerGoals > score.chatSaves
+                    ? 'sky'
+                    : 'emerald'
+                  : score.keeperSaves > score.chatGoals
+                    ? 'sky'
+                    : 'emerald'
               }`}
             >
               {winnerTitle}
             </h2>
             <p className="studio-sub">
-              {queue.length} penaltı atışında {score.chatGoals} gol, {score.keeperSaves} kurtarış
+              {isReverse
+                ? `${queue.length} penaltı atışında ${score.streamerGoals} yayıncı golü, ${score.chatSaves} chat kurtarışı`
+                : `${queue.length} penaltı atışında ${score.chatGoals} gol, ${score.keeperSaves} kurtarış`}
             </p>
 
             <div className="summary-stats">
               <div className="summary-card">
-                <div className="summary-num emerald tabular">{score.chatGoals}</div>
-                <div className="summary-label">CHAT GOL</div>
+                <div className="summary-num emerald tabular">{leftScore}</div>
+                <div className="summary-label">{isReverse ? 'YAYINCI GOL' : 'CHAT GOL'}</div>
               </div>
               <div className="summary-card">
-                <div className="summary-num sky tabular">{score.keeperSaves}</div>
-                <div className="summary-label">KURTARIŞ</div>
+                <div className="summary-num sky tabular">{rightScore}</div>
+                <div className="summary-label">{isReverse ? 'CHAT KURTARIŞ' : 'KURTARIŞ'}</div>
               </div>
               <div className="summary-card">
                 <div className="summary-num tabular">{queue.length}</div>

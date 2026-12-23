@@ -7,7 +7,7 @@ const PHASE_LABEL = {
   IDLE: 'BEKLEMEDE',
   JOIN_QUEUE: 'KATILIM AÇIK',
   KEEPER_PICK: 'SIRA SENDE (KÖŞE SEÇ)',
-  SHOOTER_TURN: 'ATICI SEÇİYOR',
+  SHOOTER_TURN: 'CHAT SEÇİYOR',
   RUNUP: 'ŞUT ÇEKİLİYOR',
   RESOLVING: 'SONUÇ',
   MATCH_OVER: 'MAÇ BİTTİ',
@@ -25,8 +25,10 @@ export default function PanelPage() {
   const [connectingChannel, setConnectingChannel] = useState(false);
   const [actionError, setActionError] = useState('');
   const [revealChoice, setRevealChoice] = useState(false);
+  const [confirmResetAllTime, setConfirmResetAllTime] = useState(false);
 
   const socketRef = useRef(null);
+  const importInputRef = useRef(null);
 
   useEffect(() => {
     const socket = createPanelSocket('');
@@ -95,6 +97,55 @@ export default function PanelPage() {
     [emitAction]
   );
 
+  const handleExportAllTime = useCallback(() => {
+    const allTime = gameState?.allTime;
+    if (!allTime) return;
+    const playerMap = new Map();
+    for (const p of allTime.topScorers || []) playerMap.set(p.key, { ...p });
+    for (const p of allTime.topKeepers || []) {
+      const prev = playerMap.get(p.key) || {};
+      playerMap.set(p.key, { ...prev, ...p });
+    }
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      streamer: allTime.streamer,
+      players: [...playerMap.values()],
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `kick-penalti-alltime-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }, [gameState?.allTime]);
+
+  const handleImportAllTimeFile = useCallback(
+    async (e) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const parsed = JSON.parse(text);
+        emitAction('game:import_alltime', parsed);
+      } catch {
+        setActionError('Geçersiz JSON dosyası.');
+      }
+    },
+    [emitAction]
+  );
+
+  const handleResetAllTime = useCallback(() => {
+    if (!confirmResetAllTime) {
+      setConfirmResetAllTime(true);
+      setTimeout(() => setConfirmResetAllTime(false), 4000);
+      return;
+    }
+    setConfirmResetAllTime(false);
+    emitAction('game:reset_alltime');
+  }, [confirmResetAllTime, emitAction]);
+
   // Klavye kısayolları: Boşluk (başlat/hemen başla), 1–6 (köşe seç), R (yeni oyun)
   useEffect(() => {
     const onKeyDown = (e) => {
@@ -125,8 +176,28 @@ export default function PanelPage() {
   }, [gameState?.phase, handleStart, handleSkipJoin, handleReset, handlePickKeeper]);
 
   const phase = gameState?.phase || 'IDLE';
-  const score = gameState?.score || { chatGoals: 0, keeperSaves: 0 };
+  const gameMode = gameState?.gameMode || gameState?.settings?.gameMode || 'classic';
+  const isReverse = gameMode === 'reverse';
+  const score = gameState?.score || { chatGoals: 0, keeperSaves: 0, streamerGoals: 0, chatSaves: 0 };
+  const leftScore = isReverse ? score.streamerGoals || 0 : score.chatGoals || 0;
+  const rightScore = isReverse ? score.chatSaves || 0 : score.keeperSaves || 0;
   const canPickKeeper = phase === 'KEEPER_PICK';
+  const allTime = gameState?.allTime || {
+    topScorers: [],
+    topKeepers: [],
+    totalPlayers: 0,
+    streamer: { goals: 0, shotsTaken: 0, saves: 0, shotsFaced: 0 },
+  };
+  const phaseText =
+    phase === 'SHOOTER_TURN'
+      ? isReverse
+        ? 'CHAT KALECİ SEÇİYOR'
+        : 'CHAT ŞUTÖR SEÇİYOR'
+      : phase === 'KEEPER_PICK'
+        ? isReverse
+          ? 'SIRA SENDE (ŞUT KÖŞESİ SEÇ)'
+          : 'SIRA SENDE (KALECİ KÖŞESİ SEÇ)'
+        : PHASE_LABEL[phase] || phase;
 
   return (
     <div className="panel-standalone-page">
@@ -148,9 +219,14 @@ export default function PanelPage() {
           {/* CANLI MAÇ DURUMU */}
           <div className="panel-card">
             <div className="sb-label">
-              <span>Canlı Maç Durumu</span>
+              <span>
+                Canlı Maç Durumu{' '}
+                <span className="panel-mode-tag">
+                  {isReverse ? 'Ters Mod (Sen Şutör)' : 'Klasik (Sen Kaleci)'}
+                </span>
+              </span>
               <span className="sb-val-lime">
-                {connected ? `● ${PHASE_LABEL[phase] || phase}` : 'Bağlanıyor...'}
+                {connected ? `● ${phaseText}` : 'Bağlanıyor...'}
               </span>
             </div>
             <div
@@ -162,26 +238,30 @@ export default function PanelPage() {
               }}
             >
               <div className="fos-score-pill tabular">
-                <span className="fos-score-chat">{score.chatGoals}</span>
+                <span className="fos-score-chat-tag">{isReverse ? 'YAYINCI' : 'CHAT'}</span>
+                <span className="fos-score-chat">{leftScore}</span>
                 <span className="fos-score-sep">:</span>
-                <span className="fos-score-keeper">{score.keeperSaves}</span>
+                <span className="fos-score-keeper">{rightScore}</span>
+                <span className="fos-score-chat-tag">{isReverse ? 'CHAT' : 'KALECİ'}</span>
               </div>
               <div style={{ textAlign: 'right' }}>
-                <div className="sb-hint">Topun Başında</div>
+                <div className="sb-hint">{isReverse ? 'Kalede' : 'Topun Başında'}</div>
                 <div
                   style={{
                     fontWeight: 700,
                     fontSize: 18,
-                    color: gameState?.currentShooterColor || '#fff',
+                    color:
+                      (isReverse ? gameState?.currentKeeperColor : gameState?.currentShooterColor) ||
+                      '#fff',
                   }}
                 >
-                  {gameState?.currentShooter || '—'}
+                  {(isReverse ? gameState?.currentKeeper : gameState?.currentShooter) || '—'}
                 </div>
               </div>
             </div>
           </div>
 
-          {/* GİZLİ KALECİ KÖŞESİ SEÇİMİ (1–6) */}
+          {/* GİZLİ SEÇİM (1–6): Klasikte kaleci atlayışı, Ters modda şut köşesi */}
           <div
             className="panel-card"
             style={{
@@ -192,8 +272,12 @@ export default function PanelPage() {
             <div className="sb-label">
               <span>
                 {canPickKeeper
-                  ? 'SIRA SENDE! Nereye atlayacağını seç (1–6)'
-                  : 'Gizli Kaleci Köşesi (1–6)'}
+                  ? isReverse
+                    ? 'SIRA SENDE! Nereye şut çekeceğini seç (1–6)'
+                    : 'SIRA SENDE! Nereye atlayacağını seç (1–6)'
+                  : isReverse
+                    ? 'Gizli Şut Köşesi (1–6)'
+                    : 'Gizli Kaleci Köşesi (1–6)'}
               </span>
               <span className="sb-hint">Klavye: 1–6</span>
             </div>
@@ -218,7 +302,9 @@ export default function PanelPage() {
                   <div className="sb-hint">
                     {revealChoice
                       ? `Seçili köşe: ${getZoneText(gameState.keeperChoice)}`
-                      : `${gameState.currentShooter || 'Atıcı'} nereye vuracağını seçiyor...`}
+                      : isReverse
+                        ? `Kaleci (${gameState.currentKeeper || 'Chat'}) nereye atlayacağını seçiyor...`
+                        : `${gameState.currentShooter || 'Atıcı'} nereye vuracağını seçiyor...`}
                   </div>
                 </div>
                 <button
@@ -232,12 +318,23 @@ export default function PanelPage() {
               </div>
             ) : canPickKeeper ? (
               <div className="sb-hint" style={{ color: 'var(--gold-bright)' }}>
-                Atlayacağın köşeyi seçtiğin anda{' '}
-                <strong>{gameState?.currentShooter}</strong> şut köşesini yazabilecek!
+                {isReverse ? (
+                  <>
+                    Şut köşeni seçtiğin anda kaleci <strong>{gameState?.currentKeeper}</strong>{' '}
+                    atlayacağı köşeyi chatten yazabilecek!
+                  </>
+                ) : (
+                  <>
+                    Atlayacağın köşeyi seçtiğin anda{' '}
+                    <strong>{gameState?.currentShooter}</strong> şut köşesini yazabilecek!
+                  </>
+                )}
               </div>
             ) : (
               <div className="sb-hint">
-                Katılım bitip penaltı başladığında buradan atlayacağın köşeyi seçeceksin.
+                {isReverse
+                  ? 'Katılım bitip penaltı başladığında buradan gizlice vuracağın köşeyi seçeceksin.'
+                  : 'Katılım bitip penaltı başladığında buradan atlayacağın köşeyi seçeceksin.'}
               </div>
             )}
 
@@ -247,6 +344,91 @@ export default function PanelPage() {
               hideSelection={!revealChoice}
               onSelect={handlePickKeeper}
             />
+          </div>
+
+          {/* GENEL SIRALAMA (ALL-TIME) */}
+          <div className="panel-card">
+            <div className="sb-label" style={{ flexWrap: 'wrap', gap: 8 }}>
+              <span>🏆 Genel Sıralama (All-Time)</span>
+              <div className="alltime-header-actions">
+                <span className="sb-hint tabular">
+                  Yayıncı: {allTime.streamer?.goals || 0}G / {allTime.streamer?.saves || 0}K
+                </span>
+                <button type="button" className="panel-mini-btn" onClick={handleExportAllTime}>
+                  JSON İndir
+                </button>
+                <button
+                  type="button"
+                  className="panel-mini-btn"
+                  onClick={() => importInputRef.current?.click()}
+                >
+                  JSON Yükle
+                </button>
+                <input
+                  ref={importInputRef}
+                  type="file"
+                  accept="application/json"
+                  style={{ display: 'none' }}
+                  onChange={handleImportAllTimeFile}
+                />
+                <button
+                  type="button"
+                  className={`panel-mini-btn ${confirmResetAllTime ? 'danger' : ''}`}
+                  onClick={handleResetAllTime}
+                >
+                  {confirmResetAllTime ? 'Emin misin?' : 'Sıfırla'}
+                </button>
+              </div>
+            </div>
+
+            <div className="alltime-columns">
+              <div className="alltime-col">
+                <div className="alltime-col-title">⚽ En Çok Gol Atanlar</div>
+                <div className="alltime-list">
+                  {allTime.topScorers.length === 0 ? (
+                    <span className="sb-hint">Henüz gerçek izleyici golü kaydedilmedi.</span>
+                  ) : (
+                    allTime.topScorers.map((p, idx) => (
+                      <div key={p.key} className="alltime-row">
+                        <span className="alltime-rank tabular">#{idx + 1}</span>
+                        <span className="alltime-name" style={{ color: p.color || '#fff' }}>
+                          {p.username}
+                        </span>
+                        <span className="alltime-stat tabular">
+                          <strong>{p.goals}</strong>/{p.shotsTaken}{' '}
+                          <span className="alltime-rate">(%{p.rate})</span>
+                        </span>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+
+              <div className="alltime-col">
+                <div className="alltime-col-title">🧤 En Çok Kurtaranlar</div>
+                <div className="alltime-list">
+                  {allTime.topKeepers.length === 0 ? (
+                    <span className="sb-hint">Henüz ters modda kaleci kurtarışı yok.</span>
+                  ) : (
+                    allTime.topKeepers.map((p, idx) => (
+                      <div key={p.key} className="alltime-row">
+                        <span className="alltime-rank tabular">#{idx + 1}</span>
+                        <span className="alltime-name" style={{ color: p.color || '#fff' }}>
+                          {p.username}
+                        </span>
+                        <span className="alltime-stat tabular">
+                          <strong>{p.saves}</strong>/{p.shotsFaced}{' '}
+                          <span className="alltime-rate">(%{p.rate})</span>
+                        </span>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            </div>
+            <div className="sb-hint">
+              Toplam {allTime.totalPlayers} gerçek izleyici kayıtlı (Test modundaki botlar dahil edilmez).
+            </div>
           </div>
 
           {/* CANLI CHAT LOGU */}

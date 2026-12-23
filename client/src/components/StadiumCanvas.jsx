@@ -2031,6 +2031,32 @@ function drawShooterTag(ctx, name, color, x, y, U) {
   ctx.restore();
 }
 
+function drawKeeperTag(ctx, name, color, centerX, y, U) {
+  const k = U / 100;
+  ctx.save();
+  ctx.font = `700 ${Math.round(14 * k)}px "Barlow Condensed", sans-serif`;
+  const label = `KALECİ • ${String(name).toUpperCase()}`;
+  const tw = ctx.measureText(label).width;
+  const pw = tw + 22 * k;
+  const ph = 24 * k;
+  const px = centerX - pw / 2;
+  const py = y - ph / 2;
+  ctx.fillStyle = 'rgba(7, 15, 30, 0.88)';
+  ctx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
+  ctx.lineWidth = 1.1;
+  ctx.beginPath();
+  ctx.roundRect(px, py, pw, ph, 6);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = color;
+  ctx.fillRect(px, py, 4 * k, ph);
+  ctx.fillStyle = '#f8fafc';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, px + 11 * k, py + ph / 2 + 0.5);
+  ctx.restore();
+}
+
 function drawPhotorealKeeper(ctx, L, time, phase, shot, keeperReady, keeperPrep, keeperDive) {
   const { goal, U } = L;
   const groundY = goal.bottomY + 0.05 * U;
@@ -2754,9 +2780,17 @@ export default function StadiumCanvas({ gameState, transparent = false, onShotKi
         drawMatchBall(ctx, ballX, ballY, ballR, ballSpin, ballGround, assetsRef.current.ball);
       }
 
-      // ---- Atıcı (arkadan) ----
+      // ---- Atıcı & Ters Mod Kaleci Etiketi ----
       const showShooter =
         phase === 'KEEPER_PICK' || phase === 'SHOOTER_TURN' || phase === 'RUNUP' || phase === 'RESOLVING';
+      const isReverse = (anim.shot?.data?.mode || state?.gameMode || state?.lastResult?.mode) === 'reverse';
+      const keeperName = anim.shot?.data?.keeper || state?.currentKeeper || state?.lastResult?.keeper;
+      const keeperColor =
+        anim.shot?.data?.keeperColor || state?.currentKeeperColor || state?.lastResult?.keeperColor || '#38bdf8';
+      if (isReverse && showShooter && keeperName && keeperName !== 'YAYINCI') {
+        drawKeeperTag(ctx, keeperName, keeperColor, (L.goal.left + L.goal.right) * 0.5, L.goal.topY - 0.22 * L.U, L.U);
+      }
+
       const shooterName = anim.shot?.data?.shooter || state?.currentShooter || state?.lastResult?.shooter;
       if (showShooter && shooterName) {
         const color =

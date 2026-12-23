@@ -230,6 +230,16 @@ io.on('connection', (socket) => {
     if (typeof ack === 'function') ack(result);
   });
 
+  socket.on('game:reset_alltime', (_payload, ack) => {
+    const result = engine.resetAllTimeStats();
+    if (typeof ack === 'function') ack(result);
+  });
+
+  socket.on('game:import_alltime', (payload, ack) => {
+    const result = engine.importAllTimeStats(payload);
+    if (typeof ack === 'function') ack(result);
+  });
+
   socket.on('game:connect_kick', async ({ channelUrl } = {}, ack) => {
     const result = await kickChatReader.connect(channelUrl);
     if (typeof ack === 'function') ack(result);
