@@ -68,7 +68,13 @@ export default function BroadcastHud({
           <div className="tv-scoreboard-main">
             <div className="live-pill">
               <span className={`live-dot ${connected ? 'connected' : ''}`} />
-              <span>{connected ? 'CANLI' : 'BAĞLANIYOR'}</span>
+              <span>
+                {connected
+                  ? gameState?.kickChat?.connected && gameState?.kickChat?.channelName
+                    ? `KICK • ${gameState.kickChat.channelName}`
+                    : 'CANLI'
+                  : 'BAĞLANIYOR'}
+              </span>
             </div>
 
             <div className="score-team">
@@ -125,7 +131,7 @@ export default function BroadcastHud({
         </div>
       </div>
 
-      {/* ORTA ALAN: Durum Çağrısı + Sağ Yan Kartlar + Sonuç Bandı */}
+        {/* ORTA ALAN: Durum Çağrısı / Topun Başındaki Oyuncu + Sağ Yan Kartlar + Sonuç Bandı */}
       <div className="hud-middle-row">
         {(phase === 'PICKING' || phase === 'WAITING_JOIN' || phase === 'JOIN_POOL') && (
           <div className="center-callout">
@@ -137,7 +143,25 @@ export default function BroadcastHud({
             <div className="center-callout-sub">
               {phase === 'PICKING' && 'Yeni penaltı turu hazırlanıyor'}
               {phase === 'WAITING_JOIN' && 'join, !join veya /join yazarak penaltı noktasına geç'}
-              {phase === 'JOIN_POOL' && 'Süre dolunca katılanlar arasından rastgele şutör seçilecek'}
+              {phase === 'JOIN_POOL' &&
+                (gameState?.joinPoolPreview?.length
+                  ? `Katılanlar: ${gameState.joinPoolPreview.join(', ')}`
+                  : 'Süre dolunca katılanlar arasından rastgele şutör seçilecek')}
+            </div>
+          </div>
+        )}
+
+        {phase === 'SHOOTER_TURN' && gameState?.currentShooter && (
+          <div className="shooter-spotlight">
+            <div className="shooter-spotlight-tag">TOPUN BAŞINDA</div>
+            <div className="shooter-spotlight-name">{gameState.currentShooter}</div>
+            <div className="shooter-spotlight-sub">
+              <span>Chate 1–6 arası köşeni yaz!</span>
+              {remainingSec !== null && (
+                <span className={`shooter-spotlight-timer tabular ${isUrgent ? 'urgent' : ''}`}>
+                  {remainingSec} sn
+                </span>
+              )}
             </div>
           </div>
         )}

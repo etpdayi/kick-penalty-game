@@ -54,6 +54,10 @@ export default function PanelPage() {
   // Simülasyon alanı
   const [simUsername, setSimUsername] = useState('TestIzleyici');
 
+  // Kick kanal linki bağlantısı
+  const [channelInput, setChannelInput] = useState('https://kick.com/pristagna');
+  const [channelBusy, setChannelBusy] = useState(false);
+
   const socketRef = useRef(null);
 
   useEffect(() => {
@@ -185,6 +189,30 @@ export default function PanelPage() {
     },
     [emitAction, panelState?.currentShooter, simUsername]
   );
+
+  const handleConnectKickChannel = useCallback(
+    (e) => {
+      if (e) e.preventDefault();
+      const socket = socketRef.current;
+      if (!socket || !socket.connected) {
+        setStatusNote('Sunucu bağlantısı yok.');
+        return;
+      }
+      setChannelBusy(true);
+      setStatusNote('');
+      socket.emit('panel:connect_kick_channel', { channelUrl: channelInput }, (res) => {
+        setChannelBusy(false);
+        if (res && !res.ok && res.error) {
+          setStatusNote(res.error);
+        }
+      });
+    },
+    [channelInput]
+  );
+
+  const handleDisconnectKickChannel = useCallback(() => {
+    emitAction('panel:disconnect_kick_channel');
+  }, [emitAction]);
 
   // Klavye kısayolları: 1-6 köşe seçimi, Enter yeni penaltı
   useEffect(() => {
@@ -342,6 +370,54 @@ export default function PanelPage() {
         </header>
 
         {statusNote && <div className="alert-box">{statusNote}</div>}
+
+        {/* KİCK KANAL LİNKİ İLE CANLI CHAT BAĞLANTISI */}
+        <section className="panel-card">
+          <div className="panel-card-header">
+            <h2 className="panel-card-title">Kick Canlı Chat Bağlantısı</h2>
+            <span style={{ fontSize: 12, color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: 6 }}>
+              <span
+                className={`live-dot ${panelState?.kickChat?.connected ? 'connected' : ''}`}
+              />
+              {panelState?.kickChat?.connected
+                ? `Bağlı: ${panelState.kickChat.channelName} (Chat okunuyor)`
+                : panelState?.kickChat?.connecting
+                  ? `Bağlanıyor: ${panelState.kickChat.channelSlug}...`
+                  : 'Bağlı değil'}
+            </span>
+          </div>
+
+          <form onSubmit={handleConnectKickChannel} style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <input
+              type="text"
+              className="text-input"
+              style={{ flex: 1, minWidth: 240 }}
+              value={channelInput}
+              onChange={(e) => setChannelInput(e.target.value)}
+              placeholder="Kick kanal linki yapıştırın (ör. https://kick.com/pristagna)"
+            />
+            <button
+              type="submit"
+              className="btn btn-primary"
+              disabled={channelBusy}
+            >
+              {channelBusy ? 'Bağlanıyor...' : 'Kanala Bağlan'}
+            </button>
+            {panelState?.kickChat?.connected && (
+              <button
+                type="button"
+                className="btn btn-danger"
+                onClick={handleDisconnectKickChannel}
+              >
+                Bağlantıyı Kes
+              </button>
+            )}
+          </form>
+
+          {panelState?.kickChat?.error && (
+            <div className="alert-box">{panelState.kickChat.error}</div>
+          )}
+        </section>
 
         {/* SKOR ÖZETİ */}
         <section className="panel-score-strip">
