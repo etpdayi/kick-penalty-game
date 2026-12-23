@@ -1,0 +1,20 @@
+{
+  "name": "kick-penalty-server",
+  "version": "1.0.0",
+  "description": "Kick Penaltı Oyunu — Gerçek zamanlı sunucu (Express + Socket.IO + Resmi Kick Webhook)",
+  "type": "module",
+  "main": "src/index.js",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "socket.io": "^4.8.1"
+  }
+}
