@@ -179,12 +179,11 @@ export default function ControlSidebar({
       </div>
 
       <div className="sb-section">
-        <div className="sb-label">Tuşlar</div>
+        <div className="sb-label">Kısayollar</div>
         <div className="sb-keys-list">
           <span>Boşluk: başlat / beklemeyi geç</span>
-          <span>← ↑ → ya da A W D: kaleci uç</span>
-          <span>1–6: doğrudan köşeye uç</span>
-          <span>R: yeni oyun · M: ses aç/kapat</span>
+          <span>1–6: kaleci köşesini seçip kilitle</span>
+          <span>R: yeni oyun</span>
         </div>
         <button type="button" className="sb-btn-secondary" onClick={onReset}>
           Yeni oyun

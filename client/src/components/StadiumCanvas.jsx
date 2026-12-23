@@ -220,77 +220,81 @@ export default function StadiumCanvas({
         return;
       }
 
-      // Gece gökyüzü
+      // 1) Derin Gece Derbisi Gökyüzü + Avrupa Arenası Çatı Kemeri
       const sky = ctx.createLinearGradient(0, 0, 0, horizonY + 30);
-      sky.addColorStop(0, '#060911');
-      sky.addColorStop(0.6, '#0d1526');
-      sky.addColorStop(1, '#14223b');
+      sky.addColorStop(0, '#030712');
+      sky.addColorStop(0.55, '#08142b');
+      sky.addColorStop(1, '#0f2447');
       ctx.fillStyle = sky;
       ctx.fillRect(0, 0, w, horizonY + 30);
 
-      // Çift simetrik 2x5 projektör kuleleri & sıcak-beyaz ışık haloları
-      const drawFloodlightBank = (cx, cy, targetX) => {
+      // Kavisli modern Avrupa stadyumu çatı kemeri
+      ctx.save();
+      ctx.strokeStyle = 'rgba(148, 197, 255, 0.16)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(0, horizonY * 0.42);
+      ctx.quadraticCurveTo(w * 0.5, horizonY * 0.08, w, horizonY * 0.42);
+      ctx.stroke();
+
+      // Çatı altı mimari LED şerit parıltısı
+      const roofGlow = ctx.createLinearGradient(0, horizonY * 0.16, 0, horizonY * 0.46);
+      roofGlow.addColorStop(0, 'rgba(56, 189, 248, 0.12)');
+      roofGlow.addColorStop(1, 'rgba(56, 189, 248, 0)');
+      ctx.fillStyle = roofGlow;
+      ctx.beginPath();
+      ctx.moveTo(0, horizonY * 0.42);
+      ctx.quadraticCurveTo(w * 0.5, horizonY * 0.08, w, horizonY * 0.42);
+      ctx.lineTo(w, horizonY * 0.56);
+      ctx.lineTo(0, horizonY * 0.56);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+
+      // 4 Açılı Projektör Kulesi & Hacimsel Gece Işık Hüzmeleri
+      const drawFloodlight = (cx, cy, targetX) => {
         ctx.save();
         ctx.globalCompositeOperation = 'screen';
-        const cone = ctx.createLinearGradient(cx, cy, targetX, h * 0.62);
-        cone.addColorStop(0, 'rgba(255, 250, 230, 0.22)');
-        cone.addColorStop(0.55, 'rgba(219, 234, 254, 0.05)');
-        cone.addColorStop(1, 'rgba(219, 234, 254, 0)');
+        const cone = ctx.createLinearGradient(cx, cy, targetX, h * 0.64);
+        cone.addColorStop(0, 'rgba(224, 242, 254, 0.2)');
+        cone.addColorStop(0.5, 'rgba(186, 230, 253, 0.05)');
+        cone.addColorStop(1, 'rgba(186, 230, 253, 0)');
         ctx.fillStyle = cone;
         ctx.beginPath();
-        ctx.moveTo(cx - 28, cy + 12);
-        ctx.lineTo(cx + 28, cy + 12);
-        ctx.lineTo(targetX + w * 0.22, h * 0.64);
-        ctx.lineTo(targetX - w * 0.22, h * 0.64);
+        ctx.moveTo(cx - 18, cy + 8);
+        ctx.lineTo(cx + 18, cy + 8);
+        ctx.lineTo(targetX + w * 0.18, h * 0.64);
+        ctx.lineTo(targetX - w * 0.18, h * 0.64);
         ctx.closePath();
         ctx.fill();
 
-        const halo = ctx.createRadialGradient(cx, cy, 4, cx, cy, w * 0.11);
-        halo.addColorStop(0, 'rgba(255, 252, 235, 0.62)');
-        halo.addColorStop(0.35, 'rgba(226, 238, 255, 0.18)');
-        halo.addColorStop(1, 'rgba(226, 238, 255, 0)');
+        const halo = ctx.createRadialGradient(cx, cy, 3, cx, cy, w * 0.085);
+        halo.addColorStop(0, 'rgba(255, 255, 255, 0.85)');
+        halo.addColorStop(0.3, 'rgba(186, 230, 253, 0.3)');
+        halo.addColorStop(1, 'rgba(56, 189, 248, 0)');
         ctx.fillStyle = halo;
         ctx.beginPath();
-        ctx.arc(cx, cy, w * 0.11, 0, Math.PI * 2);
+        ctx.arc(cx, cy, w * 0.085, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
-
-        // Koyu projektör gövdesi + 2x5 dairesel lamba
-        ctx.fillStyle = '#141923';
-        ctx.strokeStyle = 'rgba(255,255,255,0.16)';
-        ctx.lineWidth = 1.2;
-        ctx.beginPath();
-        ctx.roundRect(cx - 32, cy - 13, 64, 26, 5);
-        ctx.fill();
-        ctx.stroke();
-
-        for (let r = 0; r < 2; r++) {
-          for (let c = 0; c < 5; c++) {
-            const lx = cx - 22 + c * 11;
-            const ly = cy - 5 + r * 10;
-            ctx.fillStyle = '#fffbeb';
-            ctx.beginPath();
-            ctx.arc(lx, ly, 3.2, 0, Math.PI * 2);
-            ctx.fill();
-          }
-        }
       };
 
-      drawFloodlightBank(w * 0.14, horizonY * 0.22, w * 0.36);
-      drawFloodlightBank(w * 0.86, horizonY * 0.22, w * 0.64);
+      drawFloodlight(w * 0.12, horizonY * 0.3, w * 0.34);
+      drawFloodlight(w * 0.34, horizonY * 0.18, w * 0.46);
+      drawFloodlight(w * 0.66, horizonY * 0.18, w * 0.54);
+      drawFloodlight(w * 0.88, horizonY * 0.3, w * 0.66);
 
-      // Kademeli stadyum tribünü
+      // Kademeli derin lacivert tribünler
       const standTop = horizonY * 0.44;
       const standGrad = ctx.createLinearGradient(0, standTop, 0, horizonY);
-      standGrad.addColorStop(0, '#0b111d');
-      standGrad.addColorStop(1, '#121b2c');
+      standGrad.addColorStop(0, '#071022');
+      standGrad.addColorStop(1, '#0c1b36');
       ctx.fillStyle = standGrad;
       ctx.fillRect(0, standTop, w, horizonY - standTop);
 
-      // Tribün sıraları
       for (let i = 0; i < 5; i++) {
         const sy = lerp(standTop + 8, horizonY - 24, i / 4.5);
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.05)';
+        ctx.strokeStyle = 'rgba(148, 197, 255, 0.06)';
         ctx.lineWidth = 1;
         ctx.beginPath();
         ctx.moveTo(0, sy);
@@ -298,7 +302,6 @@ export default function StadiumCanvas({
         ctx.stroke();
       }
 
-      // Stilize renkli taraftar silüetleri
       for (const f of crowd) {
         const fx = f.x * w;
         const fy = lerp(standTop + 12, horizonY - 26, f.row / 4.5);
@@ -312,39 +315,44 @@ export default function StadiumCanvas({
             continue;
           }
         }
-        ctx.globalAlpha = 0.28;
+        ctx.globalAlpha = 0.24;
         ctx.fillStyle = f.color;
         ctx.beginPath();
-        ctx.roundRect(fx - 2.6, fy - 5, 5.2, 7.5, 2.5);
-        ctx.fill();
-        ctx.beginPath();
-        ctx.arc(fx, fy - 7.5, 2.2, 0, Math.PI * 2);
+        ctx.arc(fx, fy - 5, 2.8, 0, Math.PI * 2);
         ctx.fill();
       }
       ctx.globalAlpha = 1;
 
-      // Saha kenarı LED reklam panosu (Fun on Stream stili)
+      // Özgün Lacivert/Altın/Zümrüt TV Yayın Saha Kenarı LED Panosu
       const boardH = Math.max(20, h * 0.036);
       const boardY = horizonY - boardH;
-      ctx.fillStyle = '#0e1116';
+      const boardGrad = ctx.createLinearGradient(0, boardY, 0, horizonY);
+      boardGrad.addColorStop(0, '#071329');
+      boardGrad.addColorStop(1, '#0b1e3d');
+      ctx.fillStyle = boardGrad;
       ctx.fillRect(0, boardY, w, boardH);
-      ctx.fillStyle = 'rgba(201, 243, 46, 0.12)';
+
+      const stripGrad = ctx.createLinearGradient(0, 0, w, 0);
+      stripGrad.addColorStop(0, 'rgba(16, 185, 129, 0.5)');
+      stripGrad.addColorStop(0.5, 'rgba(251, 191, 36, 0.65)');
+      stripGrad.addColorStop(1, 'rgba(56, 189, 248, 0.5)');
+      ctx.fillStyle = stripGrad;
       ctx.fillRect(0, boardY, w, 2);
 
-      ctx.fillStyle = 'rgba(201, 243, 46, 0.85)';
-      ctx.font = `700 ${Math.round(boardH * 0.54)}px "Barlow Condensed", sans-serif`;
+      ctx.fillStyle = 'rgba(226, 232, 240, 0.72)';
+      ctx.font = `700 ${Math.round(boardH * 0.52)}px "Barlow Condensed", sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      const adItems = ['KICK PENALTI', 'CHAT İLE OYNA', 'KICK PENALTI', 'CHAT İLE OYNA'];
+      const adItems = ['GECE DERBİSİ', 'CANLI PENALTI ARENA', 'KICK LIVE', 'GECE DERBİSİ'];
       for (let i = 0; i < adItems.length; i++) {
         ctx.fillText(adItems[i], (w / adItems.length) * (i + 0.5), boardY + boardH * 0.55);
       }
 
-      // Zümrüt biçilmiş gece çimi
+      // Islak biçilmiş koyu zümrüt gece çimi + projektör parlaklığı
       const pitchGrad = ctx.createLinearGradient(0, horizonY, 0, h);
-      pitchGrad.addColorStop(0, '#134d2c');
-      pitchGrad.addColorStop(0.45, '#19663a');
-      pitchGrad.addColorStop(1, '#114728');
+      pitchGrad.addColorStop(0, '#0a3a24');
+      pitchGrad.addColorStop(0.45, '#105434');
+      pitchGrad.addColorStop(1, '#08331f');
       ctx.fillStyle = pitchGrad;
       ctx.fillRect(0, horizonY, w, h - horizonY);
 
@@ -352,9 +360,22 @@ export default function StadiumCanvas({
       for (let i = 0; i < stripeCount; i++) {
         const y0 = lerp(horizonY, h, Math.pow(i / stripeCount, 1.48));
         const y1 = lerp(horizonY, h, Math.pow((i + 1) / stripeCount, 1.48));
-        ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.045)' : 'rgba(0,0,0,0.065)';
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.038)' : 'rgba(0,0,0,0.075)';
         ctx.fillRect(0, y0, w, y1 - y0);
       }
+
+      const turfSheen = ctx.createRadialGradient(
+        w * 0.5,
+        horizonY + (h - horizonY) * 0.25,
+        24,
+        w * 0.5,
+        horizonY + (h - horizonY) * 0.36,
+        w * 0.48
+      );
+      turfSheen.addColorStop(0, 'rgba(52, 211, 153, 0.11)');
+      turfSheen.addColorStop(1, 'rgba(52, 211, 153, 0)');
+      ctx.fillStyle = turfSheen;
+      ctx.fillRect(0, horizonY, w, h - horizonY);
     };
 
     const drawPitchLines = (w, h, goal, spotY, isTransparent) => {
@@ -481,7 +502,7 @@ export default function StadiumCanvas({
       }
       ctx.restore();
 
-      // Fun on Stream tarzı 2x3 kesikli lime-sarı 1–6 kale bölgesi ızgarası
+      // Özgün TV Yayın Taktik Telemetri 1–6 Kale Bölgeleri
       const phase = state?.phase || 'IDLE';
       const showGrid =
         phase === 'KEEPER_PICK' ||
@@ -496,20 +517,19 @@ export default function StadiumCanvas({
         const result = phase === 'RESOLVING' ? state?.lastResult : null;
 
         ctx.save();
+        // İnce buz mavisi/beyaz yayın taktik çizgileri
         ctx.strokeStyle = isDimmed
-          ? 'rgba(201, 243, 46, 0.22)'
-          : 'rgba(201, 243, 46, 0.55)';
-        ctx.lineWidth = 1.6;
-        ctx.setLineDash([6, 6]);
+          ? 'rgba(148, 197, 255, 0.16)'
+          : 'rgba(226, 232, 240, 0.34)';
+        ctx.lineWidth = 1.15;
         ctx.beginPath();
-        ctx.moveTo(left + cellW, topY + 4);
-        ctx.lineTo(left + cellW, bottomY - 4);
-        ctx.moveTo(left + cellW * 2, topY + 4);
-        ctx.lineTo(left + cellW * 2, bottomY - 4);
-        ctx.moveTo(left + 4, topY + cellH);
-        ctx.lineTo(right - 4, topY + cellH);
+        ctx.moveTo(left + cellW, topY + 6);
+        ctx.lineTo(left + cellW, bottomY - 6);
+        ctx.moveTo(left + cellW * 2, topY + 6);
+        ctx.lineTo(left + cellW * 2, bottomY - 6);
+        ctx.moveTo(left + 6, topY + cellH);
+        ctx.lineTo(right - 6, topY + cellH);
         ctx.stroke();
-        ctx.setLineDash([]);
 
         for (let z = 1; z <= 6; z++) {
           const col = (z - 1) % 3;
@@ -520,14 +540,42 @@ export default function StadiumCanvas({
           const midY = cy + cellH * 0.5;
 
           if (result && result.shotZone === z) {
-            ctx.fillStyle =
-              result.outcome === 'GOAL'
-                ? 'rgba(201, 243, 46, 0.34)'
-                : 'rgba(240, 82, 82, 0.34)';
-            ctx.fillRect(cx + 3, cy + 3, cellW - 6, cellH - 6);
+            const rad = Math.max(cellW, cellH) * 0.65;
+            const glow = ctx.createRadialGradient(midX, midY, 6, midX, midY, rad);
+            if (result.outcome === 'GOAL') {
+              glow.addColorStop(0, 'rgba(52, 211, 153, 0.5)');
+              glow.addColorStop(1, 'rgba(16, 185, 129, 0)');
+            } else {
+              glow.addColorStop(0, 'rgba(56, 189, 248, 0.5)');
+              glow.addColorStop(1, 'rgba(56, 189, 248, 0)');
+            }
+            ctx.fillStyle = glow;
+            ctx.fillRect(cx + 2, cy + 2, cellW - 4, cellH - 4);
           }
 
-          const numSize = Math.round(Math.min(cellW, cellH) * 0.38);
+          // Modern cam rozet içinde rakamlar (1–6)
+          const badgeR = Math.min(cellW, cellH) * 0.24;
+          ctx.fillStyle =
+            result && result.shotZone === z
+              ? result.outcome === 'GOAL'
+                ? 'rgba(16, 185, 129, 0.85)'
+                : 'rgba(56, 189, 248, 0.85)'
+              : isDimmed
+                ? 'rgba(7, 15, 30, 0.35)'
+                : 'rgba(7, 15, 30, 0.62)';
+          ctx.strokeStyle =
+            result && result.shotZone === z
+              ? '#ffffff'
+              : isDimmed
+                ? 'rgba(148, 197, 255, 0.16)'
+                : 'rgba(251, 191, 36, 0.55)';
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.arc(midX, midY, badgeR, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          const numSize = Math.round(badgeR * 1.28);
           ctx.font = `800 ${numSize}px "Barlow Condensed", sans-serif`;
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
@@ -535,9 +583,9 @@ export default function StadiumCanvas({
             result && result.shotZone === z
               ? '#ffffff'
               : isDimmed
-                ? 'rgba(201, 243, 46, 0.28)'
-                : 'rgba(201, 243, 46, 0.85)';
-          ctx.fillText(String(z), midX, midY);
+                ? 'rgba(226, 232, 240, 0.35)'
+                : '#fbbf24';
+          ctx.fillText(String(z), midX, midY + 1);
         }
         ctx.restore();
       }
@@ -669,22 +717,21 @@ export default function StadiumCanvas({
       ctx.ellipse(rxFoot + 2 * scale, footY + 1, 7.5 * scale, 4 * scale, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Canlı Kırmızı Kaleci Forması (Fun on Stream stili yüksek kontrast)
+      // Özgün Buz Mavisi / Lacivert Modern Kaleci Forması + Beyaz/Altın Eldivenler
       const torso = ctx.createLinearGradient(-15 * scale, -22 * scale, 15 * scale, 16 * scale);
-      torso.addColorStop(0, '#f05252');
-      torso.addColorStop(0.6, '#dc2626');
-      torso.addColorStop(1, '#991b1b');
+      torso.addColorStop(0, '#38bdf8');
+      torso.addColorStop(0.55, '#0284c7');
+      torso.addColorStop(1, '#0c4a6e');
       ctx.fillStyle = torso;
       ctx.beginPath();
       ctx.roundRect(-14 * scale, -22 * scale, 28 * scale, 37 * scale, 8 * scale);
       ctx.fill();
 
-      ctx.fillStyle = '#111827';
+      ctx.fillStyle = '#09111f';
       ctx.beginPath();
       ctx.roundRect(-13.5 * scale, 10 * scale, 27 * scale, 11 * scale, 3 * scale);
       ctx.fill();
 
-      // Uzun kollu kırmızı forma kolları & elektrik lime-sarı eldivenler
       const shY = -17 * scale;
       const armLen = 31 * scale;
       const lx = -12 * scale + Math.sin(leftArm) * armLen;
@@ -692,13 +739,13 @@ export default function StadiumCanvas({
       const rx = 12 * scale + Math.sin(rightArm) * armLen;
       const ry = shY + Math.cos(rightArm) * armLen;
 
-      limb(-12 * scale, shY, lx, ly, 7.5 * scale, '#dc2626');
-      limb(12 * scale, shY, rx, ry, 7.5 * scale, '#ef4444');
+      limb(-12 * scale, shY, lx, ly, 7.5 * scale, '#0284c7');
+      limb(12 * scale, shY, rx, ry, 7.5 * scale, '#38bdf8');
 
       const drawGlove = (gx, gy) => {
-        ctx.fillStyle = '#c9f32e';
-        ctx.strokeStyle = '#111827';
-        ctx.lineWidth = 1.8 * scale;
+        ctx.fillStyle = '#f8fafc';
+        ctx.strokeStyle = '#f59e0b';
+        ctx.lineWidth = 2 * scale;
         ctx.beginPath();
         ctx.arc(gx, gy, 6.5 * scale, 0, Math.PI * 2);
         ctx.fill();
@@ -818,11 +865,14 @@ export default function StadiumCanvas({
       ctx.roundRect(-20 * scale, -28 * scale, 40 * scale, 48 * scale, 10 * scale);
       ctx.fill();
 
-      // Sırt gölge ve numara detayı
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.16)';
-      ctx.fillRect(0, -28 * scale, 20 * scale, 48 * scale);
+      // Sırt numarası "10" detayı
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+      ctx.font = `800 ${Math.round(18 * scale)}px "Barlow Condensed", sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('10', 0, -4 * scale);
 
-      ctx.fillStyle = '#111827';
+      ctx.fillStyle = '#09111f';
       ctx.beginPath();
       ctx.roundRect(-19 * scale, 14 * scale, 38 * scale, 14 * scale, 4 * scale);
       ctx.fill();
@@ -841,33 +891,32 @@ export default function StadiumCanvas({
 
       ctx.restore();
 
-      // Oyuncunun solunda yüzen renkli noktalı isim etiketi (Fun on Stream stili)
+      // Özgün TV Yayın Oyuncu Etiketi (sol kenar renk şeritli cam kart)
       ctx.save();
-      ctx.font = `700 ${Math.round(14 * scale)}px "Inter", sans-serif`;
-      const textW = ctx.measureText(shooterName).width;
+      ctx.font = `700 ${Math.round(14 * scale)}px "Barlow Condensed", sans-serif`;
+      const displayTag = shooterName.toUpperCase();
+      const textW = ctx.measureText(displayTag).width;
       const padX = 12 * scale;
-      const pillW = textW + padX * 2 + 16 * scale;
+      const pillW = textW + padX * 2 + 10 * scale;
       const pillH = 28 * scale;
-      const pillX = sx - 38 * scale - pillW;
-      const pillY = sy - 86 * scale;
+      const pillX = sx - 40 * scale - pillW;
+      const pillY = sy - 88 * scale;
 
-      ctx.fillStyle = 'rgba(17, 19, 22, 0.9)';
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+      ctx.fillStyle = 'rgba(7, 15, 30, 0.9)';
+      ctx.strokeStyle = 'rgba(148, 197, 255, 0.25)';
       ctx.lineWidth = 1.2;
       ctx.beginPath();
-      ctx.roundRect(pillX, pillY, pillW, pillH, 999);
+      ctx.roundRect(pillX, pillY, pillW, pillH, 6);
       ctx.fill();
       ctx.stroke();
 
       ctx.fillStyle = jerseyColor;
-      ctx.beginPath();
-      ctx.arc(pillX + 13 * scale, pillY + pillH * 0.5, 4.5 * scale, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.fillRect(pillX, pillY, 4 * scale, pillH);
 
       ctx.fillStyle = '#f8fafc';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      ctx.fillText(shooterName, pillX + 24 * scale, pillY + pillH * 0.5 + 0.5);
+      ctx.fillText(displayTag, pillX + 12 * scale, pillY + pillH * 0.5 + 0.5);
       ctx.restore();
     };
 

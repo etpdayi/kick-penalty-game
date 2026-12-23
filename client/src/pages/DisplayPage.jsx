@@ -4,6 +4,15 @@ import StadiumCanvas from '../components/StadiumCanvas.jsx';
 import { createDisplaySocket } from '../lib/socket.js';
 import { soundEngine } from '../lib/soundEngine.js';
 
+const ZONE_NAMES = {
+  1: '1 - Üst Sol',
+  2: '2 - Üst Orta',
+  3: '3 - Üst Sağ',
+  4: '4 - Alt Sol',
+  5: '5 - Alt Orta',
+  6: '6 - Alt Sağ',
+};
+
 export default function DisplayPage() {
   const [searchParams] = useSearchParams();
   const transparent = searchParams.get('transparent') === '1';
@@ -48,12 +57,9 @@ export default function DisplayPage() {
       setGameState(state);
     });
 
-    return () => {
-      socket.disconnect();
-    };
+    return () => socket.disconnect();
   }, []);
 
-  // Geri sayım sayacı & son 3 saniye tık sesi
   useEffect(() => {
     const phase = gameState?.phase;
     const deadline = gameState?.deadline;
@@ -89,12 +95,9 @@ export default function DisplayPage() {
     setAudioEnabled(next);
   }, [audioEnabled]);
 
-  // M tuşu ile ses aç/kapat
   useEffect(() => {
     const onKeyDown = (e) => {
-      if (e.key.toLowerCase() === 'm') {
-        handleToggleAudio();
-      }
+      if (e.key.toLowerCase() === 'm') handleToggleAudio();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -113,6 +116,8 @@ export default function DisplayPage() {
   const phase = gameState?.phase || 'IDLE';
   const settings = gameState?.settings || {
     joinCommand: 'join',
+    joinDurationSec: 20,
+    shotDurationSec: 10,
     maxPlayers: 10,
     botMode: false,
   };
@@ -121,12 +126,22 @@ export default function DisplayPage() {
   const kickChat = gameState?.kickChat || null;
   const remainingSec = remainingMs !== null ? Math.ceil(remainingMs / 1000) : null;
 
+  const totalTimerMs =
+    phase === 'JOIN_QUEUE'
+      ? (settings.joinDurationSec || 20) * 1000
+      : (settings.shotDurationSec || 10) * 1000;
+  const progressPct =
+    remainingMs !== null && totalTimerMs > 0
+      ? Math.max(0, Math.min(100, (remainingMs / totalTimerMs) * 100))
+      : 0;
+  const isUrgent = remainingMs !== null && remainingMs <= 3000;
+
   const winnerTitle =
     score.chatGoals > score.keeperSaves
-      ? 'Chat kazandı!'
+      ? 'CHAT KAZANDI!'
       : score.keeperSaves > score.chatGoals
-        ? 'Kaleci kazandı!'
-        : 'Berabere!';
+        ? 'KALECİ KAZANDI!'
+        : 'BERABERE!';
 
   const isActiveShotPhase =
     phase === 'KEEPER_PICK' ||
@@ -135,193 +150,230 @@ export default function DisplayPage() {
     phase === 'RESOLVING';
 
   return (
-    <div className={`fos-layout ${transparent ? 'is-transparent' : ''}`}>
-      {/* TAM EKRAN STADYUM SAHNESİ (Kontrol paneli sadece /panel ek penceresinde!) */}
-      <main className="fos-stage">
-        <StadiumCanvas
-          gameState={gameState}
-          transparent={transparent}
-          onShotKick={handleShotKick}
-          onShotImpact={handleShotImpact}
-        />
+    <div className={`arena-layout ${transparent ? 'is-transparent' : ''}`}>
+      <StadiumCanvas
+        gameState={gameState}
+        transparent={transparent}
+        onShotKick={handleShotKick}
+        onShotImpact={handleShotImpact}
+      />
 
-        <div className="fos-hud">
-          {/* ÜST ARAÇ ÇUBUĞU */}
-          <div className="fos-topbar">
-            <div className="fos-topbar-left">
-              <button
-                type="button"
-                className={`fos-pill-btn ${audioEnabled ? 'lime-outline' : ''}`}
-                onClick={handleToggleAudio}
-              >
-                {audioEnabled ? 'Ses açık' : 'Ses kapalı'}
-              </button>
-
-              {settings.botMode ? (
-                <div className="fos-pill-btn lime-outline">Test modu · botlar</div>
-              ) : (
-                <div className="fos-channel-pill">
-                  <span className={`live-dot ${kickChat?.connected ? 'connected' : ''}`} />
-                  <span>
-                    {kickChat?.connected
-                      ? `Kick: ${kickChat.channelName}`
-                      : connected
-                        ? 'Kanal bekleniyor'
-                        : 'Bağlanıyor...'}
-                  </span>
-                </div>
-              )}
+      <div className="broadcast-hud">
+        {/* ÜST SATIR: ÖZGÜN TV SCOREBUG + SAĞ AKSİYONLAR */}
+        <div className="tv-top-bar">
+          <div className="tv-scorebug">
+            <div className="scorebug-channel">
+              <span className={`live-dot ${connected ? 'connected' : ''}`} />
+              <span>
+                {settings.botMode
+                  ? 'TEST ARENA'
+                  : kickChat?.connected
+                    ? `KICK • ${kickChat.channelName}`
+                    : connected
+                      ? 'CANLI YAYIN'
+                      : 'BAĞLANIYOR'}
+              </span>
             </div>
 
-            <div className="fos-topbar-right">
-              {gameState?.totalShots > 0 && (
-                <span className="fos-shot-counter tabular">
-                  Şut {Math.min(gameState.shotNumber, gameState.totalShots)} /{' '}
-                  {gameState.totalShots}
-                </span>
-              )}
-
-              <div className="fos-score-pill tabular">
-                <span className="fos-score-chat">{score.chatGoals}</span>
-                <span className="fos-score-sep">:</span>
-                <span className="fos-score-keeper">{score.keeperSaves}</span>
+            <div className="scorebug-teams">
+              <div className="scorebug-side">
+                <span className="scorebug-side-tag">CHAT</span>
+                <span className="scorebug-num chat tabular">{score.chatGoals}</span>
               </div>
-
-              {!transparent && (
-                <Link
-                  to="/panel"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="fos-pill-btn lime-outline"
-                  title="Kontrol panelini ayrı pencerede aç"
-                >
-                  Kontrol Paneli ↗
-                </Link>
-              )}
+              <div className="scorebug-dash" />
+              <div className="scorebug-side">
+                <span className="scorebug-num keeper tabular">{score.keeperSaves}</span>
+                <span className="scorebug-side-tag">KALECİ</span>
+              </div>
             </div>
-          </div>
 
-          {/* ORTA ALAN: TOPUN BAŞINDA VS KALECİ + SONUÇ FLAŞI */}
-          <div className="fos-center">
-            {isActiveShotPhase && gameState?.currentShooter && (
-              <div className="vs-header">
-                <div className="vs-card shooter">
-                  <div>
-                    <div className="vs-role">TOPUN BAŞINDA</div>
-                    <div className="vs-name">{gameState.currentShooter}</div>
-                  </div>
-                </div>
-                <div className="vs-badge">VS</div>
-                <div className="vs-card keeper">
-                  <div>
-                    <div className="vs-role">KALECİ</div>
-                    <div className="vs-name">Yayıncı</div>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {phase === 'RESOLVING' && gameState?.lastResult && (
-              <div
-                className={`result-flash ${
-                  gameState.lastResult.outcome === 'GOAL' ? 'goal' : 'save'
-                }`}
-              >
-                {gameState.lastResult.outcome === 'GOAL' ? 'GOL!' : 'KURTARIŞ!'}
+            {gameState?.totalShots > 0 && (
+              <div className="scorebug-round tabular">
+                ŞUT {Math.min(gameState.shotNumber, gameState.totalShots)}/{gameState.totalShots}
               </div>
             )}
           </div>
 
-          {/* ALT ALAN: SIRA ŞERİDİ + AŞAMA DURUM HAPI */}
-          <div className="fos-bottom">
-            <div className="bottom-queue-strip">
-              {queue.slice(0, 8).map((p, idx) => (
-                <div
-                  key={`${p.key}-${idx}`}
-                  className={`queue-mini-pill ${idx === gameState?.currentIndex ? 'active' : ''}`}
-                >
-                  <span style={{ opacity: 0.6 }}>{idx + 1}</span>
-                  {p.status === 'GOAL' && <span>⚽</span>}
-                  {p.status === 'SAVE' && <span>🧤</span>}
-                  <span style={{ color: p.color }}>{p.username}</span>
-                </div>
-              ))}
-            </div>
+          <div className="tv-top-actions">
+            <button
+              type="button"
+              className={`studio-btn ${audioEnabled ? 'emerald-active' : ''}`}
+              onClick={handleToggleAudio}
+            >
+              {audioEnabled ? 'Ses Açık' : 'Ses Kapalı'}
+            </button>
 
-            {phase === 'KEEPER_PICK' && (
-              <div className="bottom-action-pill" style={{ borderColor: 'var(--coral)' }}>
-                <span style={{ color: 'var(--coral)', fontWeight: 800 }}>🧤</span>
-                <span>Yayıncı nereye atlayacağını seçiyor...</span>
-              </div>
-            )}
-
-            {phase === 'SHOOTER_TURN' && (
-              <div className="bottom-action-pill" style={{ borderColor: 'var(--lime)' }}>
-                {remainingSec !== null && (
-                  <span
-                    className={`bottom-timer-badge tabular ${
-                      remainingSec <= 3 ? 'urgent' : ''
-                    }`}
-                  >
-                    {remainingSec}
-                  </span>
-                )}
-                <span>
-                  <strong style={{ color: gameState?.currentShooterColor || '#fff' }}>
-                    {gameState?.currentShooter}
-                  </strong>{' '}
-                  nereye vuracağını seçiyor... (Chat&apos;e 1–6 yaz)
-                </span>
-              </div>
-            )}
-
-            {phase === 'RUNUP' && (
-              <div className="bottom-action-pill" style={{ borderColor: 'var(--lime)' }}>
-                <span style={{ color: 'var(--lime)', fontWeight: 800 }}>Koşu…</span>
-                <span>
-                  <strong>{gameState?.currentShooter}</strong> şutunu çekiyor!
-                </span>
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* IDLE OVERLAY */}
-        {phase === 'IDLE' && (
-          <div className="stage-overlay">
-            <h1 className="overlay-title">Penaltı Atışları</h1>
-            <p className="overlay-sub">
-              Yayıncı kontrol panelinden yeni maç başlattığında oyun burada canlı olarak oynanır.
-            </p>
             {!transparent && (
               <Link
                 to="/panel"
                 target="_blank"
                 rel="noreferrer"
-                className="fos-cta-btn"
-                style={{ textDecoration: 'none' }}
+                className="studio-btn accent"
+                title="Yayıncı kontrol panelini ayrı pencerede aç"
               >
+                Kontrol Paneli ↗
+              </Link>
+            )}
+          </div>
+        </div>
+
+        {/* ORTA ALAN: EĞİK TV EŞLEŞME ŞERİDİ + SONUÇ BANNERI */}
+        <div className="tv-center-stage">
+          {isActiveShotPhase && gameState?.currentShooter && (
+            <div className="matchup-ribbon">
+              <div className="ribbon-side shooter">
+                <span className="ribbon-role">TOPUN BAŞINDA</span>
+                <span className="ribbon-name">{gameState.currentShooter}</span>
+              </div>
+              <div className="ribbon-vs">VS</div>
+              <div className="ribbon-side keeper">
+                <span className="ribbon-role">KALECİ</span>
+                <span className="ribbon-name">YAYINCI</span>
+              </div>
+            </div>
+          )}
+
+          {phase === 'RESOLVING' && gameState?.lastResult && (
+            <div
+              className={`broadcast-result-banner ${
+                gameState.lastResult.outcome === 'GOAL' ? 'goal' : 'save'
+              }`}
+            >
+              <div
+                className={`result-headline ${
+                  gameState.lastResult.outcome === 'GOAL' ? 'goal' : 'save'
+                }`}
+              >
+                {gameState.lastResult.outcome === 'GOAL' ? 'GOOOL!' : 'KURTARIŞ!'}
+              </div>
+              <div className="result-sub-meta">
+                <div className="result-player-name">{gameState.lastResult.shooter}</div>
+                <div className="result-zone-desc">
+                  Şut: {ZONE_NAMES[gameState.lastResult.shotZone]} • Kaleci:{' '}
+                  {ZONE_NAMES[gameState.lastResult.keeperZone]}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* ALT BANT: TV LOWER-THIRD + SERİ NOKTALARI */}
+        {isActiveShotPhase && (
+          <div className="tv-lower-third">
+            <div className="lower-status-left">
+              {phase === 'KEEPER_PICK' && (
+                <>
+                  <span className="phase-chip keeper">KALECİ SEÇİMİ</span>
+                  <span className="lower-status-msg">
+                    Yayıncı nereye atlayacağını seçiyor...
+                  </span>
+                </>
+              )}
+
+              {phase === 'SHOOTER_TURN' && (
+                <>
+                  <span className="phase-chip shooter">ŞUT SÜRESİ</span>
+                  <span className="lower-status-msg">
+                    <strong style={{ color: gameState?.currentShooterColor || '#fff' }}>
+                      {gameState?.currentShooter}
+                    </strong>{' '}
+                    nereye vuracağını seçiyor... (Chat&apos;e 1–6 yaz)
+                  </span>
+                  {remainingSec !== null && (
+                    <span className={`lower-timer-pill tabular ${isUrgent ? 'urgent' : ''}`}>
+                      {remainingSec} sn
+                    </span>
+                  )}
+                </>
+              )}
+
+              {phase === 'RUNUP' && (
+                <>
+                  <span className="phase-chip runup">KOŞU</span>
+                  <span className="lower-status-msg">
+                    <strong>{gameState?.currentShooter}</strong> topa koşuyor!
+                  </span>
+                </>
+              )}
+
+              {phase === 'RESOLVING' && (
+                <>
+                  <span className="phase-chip runup">SONUÇ</span>
+                  <span className="lower-status-msg">{gameState?.tickerMessage}</span>
+                </>
+              )}
+            </div>
+
+            <div className="shootout-dots">
+              {queue.slice(0, 6).map((p, idx) => (
+                <div
+                  key={`${p.key}-${idx}`}
+                  className={`shootout-dot-item ${idx === gameState?.currentIndex ? 'active' : ''}`}
+                >
+                  <span
+                    className={`dot-circle ${
+                      p.status === 'GOAL'
+                        ? 'goal'
+                        : p.status === 'SAVE'
+                          ? 'save'
+                          : idx === gameState?.currentIndex
+                            ? 'active'
+                            : ''
+                    }`}
+                  />
+                  <span>{p.username}</span>
+                </div>
+              ))}
+            </div>
+
+            {phase === 'SHOOTER_TURN' && remainingMs !== null && (
+              <div
+                className={`lower-progress-bar ${isUrgent ? 'urgent' : ''}`}
+                style={{ width: `${progressPct}%` }}
+              />
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* IDLE OVERLAY */}
+      {phase === 'IDLE' && (
+        <div className="studio-overlay">
+          <div className="studio-card">
+            <span className="studio-kicker">GECE DERBİSİ • CANLI PENALTI ARENA</span>
+            <h1 className="studio-title">PENALTI ATIŞLARI</h1>
+            <p className="studio-sub">
+              Yayıncı kontrol panelinden maçı başlattığında izleyiciler Kick chat&apos;ten katılıp
+              sırayla penaltı kullanır.
+            </p>
+            {!transparent && (
+              <Link to="/panel" target="_blank" rel="noreferrer" className="studio-cta">
                 Kontrol Panelini Aç ↗
               </Link>
             )}
           </div>
-        )}
+        </div>
+      )}
 
-        {/* JOIN_QUEUE OVERLAY */}
-        {phase === 'JOIN_QUEUE' && (
-          <div className="stage-overlay">
-            <h2 className="overlay-title">Oynamak için {settings.joinCommand} yaz!</h2>
-            <div className="join-countdown-big tabular">
+      {/* JOIN_QUEUE OVERLAY */}
+      {phase === 'JOIN_QUEUE' && (
+        <div className="studio-overlay">
+          <div className="studio-card">
+            <span className="studio-kicker">KATILIM AÇIK</span>
+            <h2 className="studio-title emerald">
+              CHATE &ldquo;{settings.joinCommand.toUpperCase()}&rdquo; YAZ!
+            </h2>
+            <div className="studio-countdown tabular">
               {remainingSec !== null ? `${remainingSec} sn` : ''}
             </div>
-            <div className="join-count-pill tabular">
-              Sırada {queue.length} / {settings.maxPlayers} kişi
-            </div>
+            <p className="studio-sub tabular">
+              Sırada <strong>{queue.length}</strong> / {settings.maxPlayers} oyuncu hazır
+            </p>
 
             {queue.length > 0 && (
-              <div className="summary-players">
+              <div className="roster-chips">
                 {queue.map((p, idx) => (
-                  <span key={`${p.key}-${idx}`} className="player-chip">
+                  <span key={`${p.key}-${idx}`} className="roster-chip">
                     <span
                       style={{
                         width: 8,
@@ -337,48 +389,51 @@ export default function DisplayPage() {
               </div>
             )}
           </div>
-        )}
+        </div>
+      )}
 
-        {/* MATCH_OVER OVERLAY */}
-        {phase === 'MATCH_OVER' && (
-          <div className="stage-overlay">
+      {/* MATCH_OVER OVERLAY */}
+      {phase === 'MATCH_OVER' && (
+        <div className="studio-overlay">
+          <div className="studio-card">
+            <span className="studio-kicker">MAÇ SONU İSTATİSTİĞİ</span>
             <h2
-              className={`overlay-title ${
-                score.keeperSaves > score.chatGoals ? 'coral' : ''
+              className={`studio-title ${
+                score.keeperSaves > score.chatGoals ? 'sky' : 'emerald'
               }`}
             >
               {winnerTitle}
             </h2>
-            <p className="overlay-sub">
-              {queue.length} şutta {score.keeperSaves} kurtarış
+            <p className="studio-sub">
+              {queue.length} penaltı atışında {score.chatGoals} gol, {score.keeperSaves} kurtarış
             </p>
 
             <div className="summary-stats">
               <div className="summary-card">
-                <div className="summary-num lime tabular">{score.chatGoals}</div>
-                <div className="summary-label">GOL</div>
+                <div className="summary-num emerald tabular">{score.chatGoals}</div>
+                <div className="summary-label">CHAT GOL</div>
               </div>
               <div className="summary-card">
-                <div className="summary-num coral tabular">{score.keeperSaves}</div>
+                <div className="summary-num sky tabular">{score.keeperSaves}</div>
                 <div className="summary-label">KURTARIŞ</div>
               </div>
               <div className="summary-card">
-                <div className="summary-num tabular">{score.misses || 0}</div>
-                <div className="summary-label">KAÇAN</div>
+                <div className="summary-num tabular">{queue.length}</div>
+                <div className="summary-label">TOPLAM ŞUT</div>
               </div>
             </div>
 
-            <div className="summary-players">
+            <div className="roster-chips">
               {queue.map((p, idx) => (
-                <span key={`${p.key}-${idx}`} className="player-chip">
-                  <span>{p.status === 'GOAL' ? '⚽' : '🧤'}</span>
+                <span key={`${p.key}-${idx}`} className="roster-chip">
+                  <span className={`dot-circle ${p.status === 'GOAL' ? 'goal' : 'save'}`} />
                   <span style={{ color: p.color }}>{p.username}</span>
                 </span>
               ))}
             </div>
           </div>
-        )}
-      </main>
+        </div>
+      )}
     </div>
   );
 }

@@ -185,8 +185,8 @@ export default function PanelPage() {
           <div
             className="panel-card"
             style={{
-              borderColor: canPickKeeper ? 'var(--lime)' : 'var(--border-subtle)',
-              boxShadow: canPickKeeper ? '0 0 0 1px rgba(201, 243, 46, 0.35)' : 'none',
+              borderColor: canPickKeeper ? 'var(--gold-bright)' : 'var(--border-subtle)',
+              boxShadow: canPickKeeper ? '0 0 0 1px rgba(251, 191, 36, 0.4)' : 'none',
             }}
           >
             <div className="sb-label">
@@ -207,12 +207,12 @@ export default function PanelPage() {
                   gap: 10,
                   padding: '10px 12px',
                   borderRadius: 8,
-                  background: 'rgba(201, 243, 46, 0.12)',
-                  border: '1px solid rgba(201, 243, 46, 0.4)',
+                  background: 'var(--emerald-soft)',
+                  border: '1px solid rgba(52, 211, 153, 0.45)',
                 }}
               >
                 <div>
-                  <div style={{ fontWeight: 800, color: 'var(--lime)', fontSize: 14 }}>
+                  <div style={{ fontWeight: 800, color: 'var(--emerald-bright)', fontSize: 14 }}>
                     SEÇİM KİLİTLENDİ
                   </div>
                   <div className="sb-hint">
@@ -231,7 +231,7 @@ export default function PanelPage() {
                 </button>
               </div>
             ) : canPickKeeper ? (
-              <div className="sb-hint" style={{ color: 'var(--lime)' }}>
+              <div className="sb-hint" style={{ color: 'var(--gold-bright)' }}>
                 Atlayacağın köşeyi seçtiğin anda{' '}
                 <strong>{gameState?.currentShooter}</strong> şut köşesini yazabilecek!
               </div>
@@ -259,7 +259,7 @@ export default function PanelPage() {
                 [...(gameState?.chatLog || [])].reverse().map((m) => (
                   <div key={m.id}>
                     <strong>{m.username}:</strong> {m.content}{' '}
-                    {m.note && <span style={{ color: 'var(--lime)' }}>({m.note})</span>}
+                    {m.note && <span style={{ color: 'var(--emerald-bright)' }}>({m.note})</span>}
                   </div>
                 ))
               )}
