@@ -6,7 +6,7 @@
  * - /client/public/sfx/ içine özel ses dosyaları eklenirse sentez yerine onlar çalınır.
  */
 
-const CUSTOM_SFX_NAMES = ['whistle', 'kick', 'goal', 'save', 'tick', 'ambience'];
+const CUSTOM_SFX_NAMES = ['whistle', 'kick', 'goal', 'save', 'tick', 'ambience', 'losing_chant'];
 
 class MatchSoundEngine {
   constructor() {
@@ -22,6 +22,11 @@ class MatchSoundEngine {
     this.ambienceNode = null;
     this.ambienceGain = null;
     this.ambienceBaseVol = 0.56;
+
+    this.chantNode = null;
+    this.chantGain = null;
+    this.chantNodesToClean = [];
+    this.chantTargetVol = 0.42;
   }
 
   ensureContext() {
@@ -123,6 +128,7 @@ class MatchSoundEngine {
       this.startAmbience();
     } else {
       this.stopAmbience();
+      this.stopLosingChant(0.2);
     }
   }
 
@@ -208,13 +214,131 @@ class MatchSoundEngine {
   }
 
   /**
+   * Kaleci yenilirken tribünden gelen tezahürat ("Yönetim istifa") — açık stadyum stereo uzamsallaştırması
+   */
+  startLosingChant(targetVol = 0.42) {
+    if (!this.enabled || !this.ctx) return;
+    const buf = this.customBuffers.get('losing_chant');
+    if (!buf) return;
+
+    this.chantTargetVol = targetVol;
+    const now = this.ctx.currentTime;
+
+    if (this.chantNode && this.chantGain) {
+      this.chantGain.gain.cancelScheduledValues(now);
+      this.chantGain.gain.setValueAtTime(this.chantGain.gain.value, now);
+      this.chantGain.gain.linearRampToValueAtTime(targetVol, now + 0.55);
+      return;
+    }
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.loop = true;
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(targetVol, now + 1.15);
+
+    const dryGain = this.ctx.createGain();
+    dryGain.gain.value = 0.68;
+
+    // Sol ve sağ tribün sekme gecikmeleriyle geniş açık alan stereo hissi
+    const delayL = this.ctx.createDelay(0.1);
+    delayL.delayTime.value = 0.019;
+    const lpL = this.ctx.createBiquadFilter();
+    lpL.type = 'lowpass';
+    lpL.frequency.value = 2400;
+    const panL = this.ctx.createStereoPanner();
+    panL.pan.value = -0.82;
+    const gL = this.ctx.createGain();
+    gL.gain.value = 0.42;
+
+    const delayR = this.ctx.createDelay(0.1);
+    delayR.delayTime.value = 0.031;
+    const lpR = this.ctx.createBiquadFilter();
+    lpR.type = 'lowpass';
+    lpR.frequency.value = 2100;
+    const panR = this.ctx.createStereoPanner();
+    panR.pan.value = 0.85;
+    const gR = this.ctx.createGain();
+    gR.gain.value = 0.4;
+
+    src.connect(dryGain);
+    dryGain.connect(gain);
+
+    src.connect(delayL);
+    delayL.connect(lpL);
+    lpL.connect(panL);
+    panL.connect(gL);
+    gL.connect(gain);
+
+    src.connect(delayR);
+    delayR.connect(lpR);
+    lpR.connect(panR);
+    panR.connect(gR);
+    gR.connect(gain);
+
+    gain.connect(this.masterGain);
+    src.start(now);
+
+    this.chantNode = src;
+    this.chantGain = gain;
+    this.chantNodesToClean = [src, dryGain, delayL, lpL, panL, gL, delayR, lpR, panR, gR, gain];
+  }
+
+  stopLosingChant(fadeSec = 0.85) {
+    if (!this.chantNode || !this.ctx) return;
+    const node = this.chantNode;
+    const gain = this.chantGain;
+    const nodes = this.chantNodesToClean;
+    this.chantNode = null;
+    this.chantGain = null;
+    this.chantNodesToClean = [];
+
+    const now = this.ctx.currentTime;
+    try {
+      gain.gain.cancelScheduledValues(now);
+      gain.gain.setValueAtTime(gain.gain.value, now);
+      gain.gain.linearRampToValueAtTime(0.0001, now + fadeSec);
+    } catch {
+      // yoksay
+    }
+    setTimeout(() => {
+      try {
+        node.stop();
+      } catch {
+        // yoksay
+      }
+      for (const n of nodes) {
+        try {
+          n.disconnect();
+        } catch {
+          // yoksay
+        }
+      }
+    }, Math.ceil((fadeSec + 0.08) * 1000));
+  }
+
+  duckChant(durationSec = 1.6, depth = 0.35) {
+    if (!this.chantGain || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    this.chantGain.gain.cancelScheduledValues(now);
+    this.chantGain.gain.setValueAtTime(this.chantGain.gain.value, now);
+    this.chantGain.gain.linearRampToValueAtTime(this.chantTargetVol * depth, now + 0.12);
+    this.chantGain.gain.linearRampToValueAtTime(this.chantTargetVol, now + durationSec);
+  }
+
+  /**
    * Modüle edilmiş çift tonlu gerçekçi hakem düdüğü
    */
   playWhistle() {
     if (!this.enabled) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
-    if (this.playCustomBuffer('whistle', 0.48)) return;
+    if (this.playCustomBuffer('whistle', 0.48)) {
+      this.duckChant(1.0, 0.45);
+      return;
+    }
 
     const now = ctx.currentTime;
     const duration = 0.46;
@@ -282,7 +406,10 @@ class MatchSoundEngine {
     if (!this.enabled) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
-    if (this.playCustomBuffer('kick', 0.92)) return;
+    if (this.playCustomBuffer('kick', 0.92)) {
+      this.duckChant(0.8, 0.5);
+      return;
+    }
 
     const now = ctx.currentTime;
 
@@ -329,6 +456,7 @@ class MatchSoundEngine {
     if (!ctx) return;
     if (this.playCustomBuffer('goal', 0.84)) {
       this.duckAmbience(2.8);
+      this.duckChant(2.3, 0.22);
       return;
     }
 
@@ -388,6 +516,7 @@ class MatchSoundEngine {
     if (!ctx) return;
     if (this.playCustomBuffer('save', 0.92)) {
       this.duckAmbience(2.1);
+      this.duckChant(1.9, 0.28);
       return;
     }
 

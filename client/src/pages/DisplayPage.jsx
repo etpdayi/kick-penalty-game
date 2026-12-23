@@ -149,6 +149,37 @@ export default function DisplayPage() {
     phase === 'RUNUP' ||
     phase === 'RESOLVING';
 
+  // Kaleci gerideyken ("yenilirken") tribünden uzak "Yönetim istifa" tezahüratı çalsın
+  useEffect(() => {
+    if (!audioEnabled) {
+      soundEngine.stopLosingChant(0.2);
+      return undefined;
+    }
+
+    const keeperLosing =
+      score.chatGoals > score.keeperSaves && phase !== 'IDLE' && phase !== 'JOIN_QUEUE';
+
+    if (!keeperLosing) {
+      soundEngine.stopLosingChant(0.8);
+      return undefined;
+    }
+
+    if (phase === 'MATCH_OVER') {
+      soundEngine.startLosingChant(0.56);
+      return undefined;
+    }
+
+    if (phase === 'RESOLVING' && gameState?.lastResult?.outcome === 'GOAL') {
+      const timer = setTimeout(() => {
+        soundEngine.startLosingChant(0.42);
+      }, 1850);
+      return () => clearTimeout(timer);
+    }
+
+    soundEngine.startLosingChant(0.38);
+    return undefined;
+  }, [audioEnabled, phase, score.chatGoals, score.keeperSaves, gameState?.lastResult?.outcome]);
+
   return (
     <div className={`arena-layout ${transparent ? 'is-transparent' : ''}`}>
       <StadiumCanvas
