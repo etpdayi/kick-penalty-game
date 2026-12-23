@@ -2140,9 +2140,12 @@ function drawPhotorealKeeper(ctx, L, time, phase, shot, keeperReady, keeperPrep,
 
   const zone = shot.data.keeperZone || 5;
   const { nx, ny, col, row } = getZoneNormalized(zone);
+  const shotZ = getZoneNormalized(shot.data.shotZone || zone);
+  // Aynı şeritte %20 çelme kurtarışında kaleci parmak ucunu topun yüksekliğine doğru esnetir
+  const stretchNy = shot.data.isParry ? lerp(ny, shotZ.ny, 0.38) : ny;
   const target = {
     x: lerp(goal.left, goal.right, nx),
-    y: lerp(goal.topY, goal.bottomY, ny),
+    y: lerp(goal.topY, goal.bottomY, stretchNy),
   };
 
   if (col !== 1 && keeperDive) {
@@ -2715,7 +2718,9 @@ export default function StadiumCanvas({ gameState, transparent = false, onShotKi
             const after = fe - flightSec;
             const outcome =
               state?.lastResult?.outcome ||
+              data.outcome ||
               (Number(data.keeperZone) === Number(data.shotZone) ? 'SAVE' : 'GOAL');
+            const isParry = Boolean(state?.lastResult?.isParry ?? data.isParry);
 
             if (!anim.shot.impacted) {
               anim.shot.impacted = true;
@@ -2724,10 +2729,10 @@ export default function StadiumCanvas({ gameState, transparent = false, onShotKi
                 impulseNet(nx, ny, L.U * 0.45);
                 spawnParticles(tX, tY, 10, 'droplet');
               } else {
-                spawnParticles(tX, tY, 16, 'droplet');
+                spawnParticles(tX, tY, isParry ? 20 : 16, 'droplet');
                 spawnParticles(tX, g.bottomY, 8, 'turf');
               }
-              callbacksRef.current.onShotImpact?.({ outcome });
+              callbacksRef.current.onShotImpact?.({ outcome, isParry });
             }
 
             if (outcome === 'GOAL') {
@@ -2744,13 +2749,14 @@ export default function StadiumCanvas({ gameState, transparent = false, onShotKi
               ballSpin = 12 + after * 3;
             } else {
               const dir = col === 0 ? -1 : col === 2 ? 1 : 1;
-              ballX = tX + dir * 2.6 * L.U * after;
+              const parryMult = isParry ? 1.25 : 1.0;
+              ballX = tX + dir * 2.6 * parryMult * L.U * after;
               ballGround = lerp(g.bottomY, L.spotY * 0.92, clamp01(after * 0.8));
-              let ry = tY - 1.6 * L.U * after + 0.5 * 6.4 * L.U * after * after;
+              let ry = tY - (isParry ? 2.4 : 1.6) * L.U * after + 0.5 * 6.4 * L.U * after * after;
               if (ry > ballGround - ballR) ry = ballGround - ballR;
               ballY = ry;
-              ballR = lerp(ballGoalR, ballGoalR * 1.35, clamp01(after));
-              ballSpin = dir * (12 + after * 14);
+              ballR = lerp(ballGoalR, ballGoalR * (isParry ? 1.42 : 1.35), clamp01(after));
+              ballSpin = dir * (12 + after * (isParry ? 20 : 14));
             }
           }
         }

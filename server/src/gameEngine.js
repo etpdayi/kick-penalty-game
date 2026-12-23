@@ -624,6 +624,11 @@ export class PenaltyGameEngine {
     const shotZone = isReverse ? this.keeperChoice ?? 5 : chatZone;
     const keeperZone = isReverse ? chatZone : this.keeperChoice ?? 5;
 
+    const sameZone = shotZone === keeperZone;
+    const sameLane = !sameZone && (shotZone - 1) % 3 === (keeperZone - 1) % 3;
+    const isParrySave = sameLane && Math.random() < 0.2;
+    const plannedOutcome = sameZone || isParrySave ? 'SAVE' : 'GOAL';
+
     const speed = clampNum(this.settings.shotSpeed, 0.5, 2.0, 1.0, 1);
     const runupMs = Math.round(760 / Math.pow(speed, 0.55));
     const flightMs = Math.round(580 / speed);
@@ -639,6 +644,8 @@ export class PenaltyGameEngine {
       keeperColor: isReverse ? playerObj.color : '#38bdf8',
       shotZone,
       keeperZone,
+      outcome: plannedOutcome,
+      isParry: isParrySave,
       startedAt: Date.now(),
       runupMs,
       flightMs,
@@ -664,9 +671,10 @@ export class PenaltyGameEngine {
     const shotZone = this.activeShot.shotZone;
     const keeperZone = this.activeShot.keeperZone;
     const timedOut = this.activeShot.timedOut;
+    const isParry = Boolean(this.activeShot.isParry);
 
-    const isSave = shotZone === keeperZone;
-    const outcome = isSave ? 'SAVE' : 'GOAL';
+    const outcome = this.activeShot.outcome || (shotZone === keeperZone ? 'SAVE' : 'GOAL');
+    const isSave = outcome === 'SAVE';
 
     if (isReverse) {
       if (isSave) this.score.chatSaves += 1;
@@ -735,6 +743,7 @@ export class PenaltyGameEngine {
       shotZone,
       keeperZone,
       outcome,
+      isParry,
       timedOut,
       resolvedAt: Date.now(),
     };
@@ -742,11 +751,15 @@ export class PenaltyGameEngine {
     const zoneText = `${shotZone} (${ZONE_LABELS[shotZone]})`;
     if (isReverse) {
       this.tickerMessage = isSave
-        ? `KURTARIŞ! Kaleci ${this.activeShot.keeper} yayıncının şutunu (${zoneText}) çıkardı!`
+        ? isParry
+          ? `PARMAK UCUYLA! Kaleci ${this.activeShot.keeper} aynı şeritteki şutu (${zoneText}) %20 şansla çeldi!`
+          : `KURTARIŞ! Kaleci ${this.activeShot.keeper} yayıncının şutunu (${zoneText}) çıkardı!`
         : `GOL! Yayıncı topu ${zoneText} köşesinden ağlara gönderdi!`;
     } else {
       this.tickerMessage = isSave
-        ? `KURTARIŞ! Kaleci ${this.activeShot.shooter}'ın şutunu (${zoneText}) çıkardı!`
+        ? isParry
+          ? `PARMAK UCUYLA! Kaleci ${this.activeShot.shooter}'ın aynı şeritteki şutunu (${zoneText}) %20 şansla çeldi!`
+          : `KURTARIŞ! Kaleci ${this.activeShot.shooter}'ın şutunu (${zoneText}) çıkardı!`
         : `GOL! ${this.activeShot.shooter} topu ${zoneText} köşesinden ağlara gönderdi!`;
     }
 

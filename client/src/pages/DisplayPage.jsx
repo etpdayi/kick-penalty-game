@@ -110,7 +110,7 @@ export default function DisplayPage() {
   const handleShotImpact = useCallback((res) => {
     if (!res) return;
     if (res.outcome === 'GOAL') soundEngine.playGoal();
-    else soundEngine.playSave(false);
+    else soundEngine.playSave(Boolean(res.isParry));
   }, []);
 
   const phase = gameState?.phase || 'IDLE';
@@ -298,7 +298,11 @@ export default function DisplayPage() {
                   gameState.lastResult.outcome === 'GOAL' ? 'goal' : 'save'
                 }`}
               >
-                {gameState.lastResult.outcome === 'GOAL' ? 'GOOOL!' : 'KURTARIŞ!'}
+                {gameState.lastResult.outcome === 'GOAL'
+                  ? 'GOOOL!'
+                  : gameState.lastResult.isParry
+                    ? 'ÇELDİ!'
+                    : 'KURTARIŞ!'}
               </div>
               <div className="result-sub-meta">
                 <div className="result-player-name">
