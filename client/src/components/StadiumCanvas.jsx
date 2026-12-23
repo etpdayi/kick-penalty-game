@@ -4,10 +4,9 @@ import { loadOptionalAssets } from '../lib/assetConfig.js';
 const NET_COLS = 18;
 const NET_ROWS = 9;
 
-// Kale içi 1-6 normalize koordinatları (x: 0..1 sol->sağ, y: 0..1 üst->alt)
 function getZoneNormalized(zone) {
-  const col = (zone - 1) % 3; // 0, 1, 2
-  const row = zone <= 3 ? 0 : 1; // 0 üst, 1 alt
+  const col = (zone - 1) % 3;
+  const row = zone <= 3 ? 0 : 1;
   const xMap = [0.17, 0.5, 0.83];
   const yMap = [0.27, 0.74];
   return { nx: xMap[col], ny: yMap[row], col, row };
@@ -49,25 +48,25 @@ function createNetNodes() {
   return nodes;
 }
 
-function createCrowdDots(count = 280) {
+function createCrowdFigures(count = 260) {
   const dots = [];
   const palette = [
-    'rgba(226,232,240,0.22)',
-    'rgba(148,163,184,0.2)',
-    'rgba(56,189,248,0.18)',
-    'rgba(248,113,113,0.17)',
-    'rgba(250,204,21,0.16)',
-    'rgba(74,222,128,0.15)',
+    '#e2e8f0',
+    '#94a3b8',
+    '#38bdf8',
+    '#f87171',
+    '#facc15',
+    '#4ade80',
+    '#c084fc',
+    '#fb923c',
   ];
   for (let i = 0; i < count; i++) {
     dots.push({
       x: Math.random(),
-      y: Math.random(),
-      r: 2.2 + Math.random() * 4.2,
+      row: Math.floor(Math.random() * 5),
       color: palette[i % palette.length],
       phase: Math.random() * Math.PI * 2,
-      flashSpeed: 0.4 + Math.random() * 2.2,
-      isFlash: i % 19 === 0,
+      isFlash: i % 23 === 0,
     });
   }
   return dots;
@@ -76,23 +75,24 @@ function createCrowdDots(count = 280) {
 export default function StadiumCanvas({
   gameState,
   transparent = false,
-  onShotStart,
+  localDiveZone = 5,
+  onShotKick,
   onShotImpact,
 }) {
   const canvasRef = useRef(null);
   const stateRef = useRef(gameState);
-  const callbacksRef = useRef({ onShotStart, onShotImpact });
+  const diveRef = useRef(localDiveZone);
+  const callbacksRef = useRef({ onShotKick, onShotImpact });
   const assetsRef = useRef({ stadium: null, ball: null, keeper: null });
 
   stateRef.current = gameState;
-  callbacksRef.current = { onShotStart, onShotImpact };
+  diveRef.current = localDiveZone;
+  callbacksRef.current = { onShotKick, onShotImpact };
 
   useEffect(() => {
     let active = true;
     loadOptionalAssets().then((loaded) => {
-      if (active) {
-        assetsRef.current = loaded;
-      }
+      if (active) assetsRef.current = loaded;
     });
     return () => {
       active = false;
@@ -104,42 +104,43 @@ export default function StadiumCanvas({
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
 
-    const crowdDots = createCrowdDots(300);
+    const crowd = createCrowdFigures(260);
     const netNodes = createNetNodes();
     const particles = [];
 
-    // Animasyon durumu
     const anim = {
-      lastResolvedAt: 0,
-      activeShot: null, // { result, elapsed, impactTriggered, impactTime, duration }
-      shakeIntensity: 0,
-      cameraZoom: 1,
       time: 0,
+      lastShotStartedAt: 0,
+      shot: null, // { data, elapsedSec, runupSec, flightSec, kicked, impacted }
+      diveZone: 5,
+      diveStartSec: -1,
+      shake: 0,
+      zoom: 1,
     };
 
     const spawnParticles = (x, y, count, kind = 'droplet') => {
       for (let i = 0; i < count; i++) {
         const angle = -Math.PI * 0.9 + Math.random() * Math.PI * 0.8;
-        const speed = 70 + Math.random() * 210;
+        const speed = 75 + Math.random() * 200;
         particles.push({
           x,
           y,
           vx: Math.cos(angle) * speed,
           vy: Math.sin(angle) * speed - 40,
           life: 0,
-          maxLife: 0.45 + Math.random() * 0.4,
-          size: kind === 'turf' ? 2.5 + Math.random() * 3.5 : 1.6 + Math.random() * 2.4,
+          maxLife: 0.4 + Math.random() * 0.4,
+          size: kind === 'turf' ? 2.5 + Math.random() * 3.2 : 1.7 + Math.random() * 2.2,
           color:
             kind === 'turf'
               ? Math.random() > 0.4
                 ? 'rgba(34, 197, 94, 0.85)'
                 : 'rgba(15, 72, 40, 0.9)'
-              : 'rgba(224, 242, 254, 0.85)',
+              : 'rgba(224, 242, 254, 0.88)',
         });
       }
     };
 
-    const impulseNet = (nx, ny, strength = 22) => {
+    const impulseNet = (nx, ny, strength = 26) => {
       const targetC = Math.round(clamp01(nx) * NET_COLS);
       const targetR = Math.round(clamp01(ny) * NET_ROWS);
       for (let r = 0; r <= NET_ROWS; r++) {
@@ -165,17 +166,22 @@ export default function StadiumCanvas({
       for (let r = 1; r < NET_ROWS; r++) {
         for (let c = 1; c < NET_COLS; c++) {
           const n = netNodes[r][c];
-          let fx = -kSpring * n.ox;
-          let fy = -kSpring * n.oy;
-
-          const left = netNodes[r][c - 1];
-          const right = netNodes[r][c + 1];
-          const up = netNodes[r - 1][c];
-          const down = netNodes[r + 1][c];
-
-          fx += kNeighbor * (left.ox + right.ox + up.ox + down.ox - 4 * n.ox);
-          fy += kNeighbor * (left.oy + right.oy + up.oy + down.oy - 4 * n.oy);
-
+          const fx =
+            -kSpring * n.ox +
+            kNeighbor *
+              (netNodes[r][c - 1].ox +
+                netNodes[r][c + 1].ox +
+                netNodes[r - 1][c].ox +
+                netNodes[r + 1][c].ox -
+                4 * n.ox);
+          const fy =
+            -kSpring * n.oy +
+            kNeighbor *
+              (netNodes[r][c - 1].oy +
+                netNodes[r][c + 1].oy +
+                netNodes[r - 1][c].oy +
+                netNodes[r + 1][c].oy -
+                4 * n.oy);
           n.vx = (n.vx + fx * dt) * damping;
           n.vy = (n.vy + fy * dt) * damping;
         }
@@ -183,9 +189,8 @@ export default function StadiumCanvas({
 
       for (let r = 1; r < NET_ROWS; r++) {
         for (let c = 1; c < NET_COLS; c++) {
-          const n = netNodes[r][c];
-          n.ox += n.vx * dt;
-          n.oy += n.vy * dt;
+          netNodes[r][c].ox += netNodes[r][c].vx * dt;
+          netNodes[r][c].oy += netNodes[r][c].vy * dt;
         }
       }
     };
@@ -199,6 +204,8 @@ export default function StadiumCanvas({
 
     resize();
     window.addEventListener('resize', resize);
+    const ro = new ResizeObserver(resize);
+    ro.observe(canvas);
 
     let rafId = 0;
     let prevTs = performance.now();
@@ -210,203 +217,167 @@ export default function StadiumCanvas({
         const dw = customStadium.width * scale;
         const dh = customStadium.height * scale;
         ctx.drawImage(customStadium, (w - dw) / 2, (h - dh) / 2, dw, dh);
-        // Hafif gece kontrast katmanı
-        const overlay = ctx.createLinearGradient(0, 0, 0, h);
-        overlay.addColorStop(0, 'rgba(4, 10, 22, 0.35)');
-        overlay.addColorStop(0.55, 'rgba(4, 10, 22, 0.12)');
-        overlay.addColorStop(1, 'rgba(4, 10, 22, 0.42)');
-        ctx.fillStyle = overlay;
-        ctx.fillRect(0, 0, w, h);
         return;
       }
 
-      // 1) Gece Gökyüzü
-      const sky = ctx.createLinearGradient(0, 0, 0, horizonY + 40);
-      sky.addColorStop(0, '#040915');
-      sky.addColorStop(0.55, '#0b1830');
-      sky.addColorStop(1, '#14294a');
+      // Gece gökyüzü
+      const sky = ctx.createLinearGradient(0, 0, 0, horizonY + 30);
+      sky.addColorStop(0, '#060911');
+      sky.addColorStop(0.6, '#0d1526');
+      sky.addColorStop(1, '#14223b');
       ctx.fillStyle = sky;
-      ctx.fillRect(0, 0, w, horizonY + 40);
+      ctx.fillRect(0, 0, w, horizonY + 30);
 
-      // 2) Stadyum Çatı & Üst/Alt Tribün Silüetleri
-      const standTop = horizonY * 0.28;
-      const standGrad = ctx.createLinearGradient(0, standTop, 0, horizonY);
-      standGrad.addColorStop(0, '#070f1e');
-      standGrad.addColorStop(0.45, '#0c172b');
-      standGrad.addColorStop(1, '#101e36');
-      ctx.fillStyle = standGrad;
-      ctx.beginPath();
-      ctx.moveTo(0, horizonY);
-      ctx.lineTo(0, standTop + 26);
-      ctx.quadraticCurveTo(w * 0.5, standTop - 22, w, standTop + 26);
-      ctx.lineTo(w, horizonY);
-      ctx.closePath();
-      ctx.fill();
+      // Çift simetrik 2x5 projektör kuleleri & sıcak-beyaz ışık haloları
+      const drawFloodlightBank = (cx, cy, targetX) => {
+        ctx.save();
+        ctx.globalCompositeOperation = 'screen';
+        const cone = ctx.createLinearGradient(cx, cy, targetX, h * 0.62);
+        cone.addColorStop(0, 'rgba(255, 250, 230, 0.22)');
+        cone.addColorStop(0.55, 'rgba(219, 234, 254, 0.05)');
+        cone.addColorStop(1, 'rgba(219, 234, 254, 0)');
+        ctx.fillStyle = cone;
+        ctx.beginPath();
+        ctx.moveTo(cx - 28, cy + 12);
+        ctx.lineTo(cx + 28, cy + 12);
+        ctx.lineTo(targetX + w * 0.22, h * 0.64);
+        ctx.lineTo(targetX - w * 0.22, h * 0.64);
+        ctx.closePath();
+        ctx.fill();
 
-      // Tribün kat ayırıcı kiriş
-      ctx.strokeStyle = 'rgba(148, 163, 184, 0.12)';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(0, horizonY * 0.66);
-      ctx.quadraticCurveTo(w * 0.5, horizonY * 0.6, w, horizonY * 0.66);
-      ctx.stroke();
+        const halo = ctx.createRadialGradient(cx, cy, 4, cx, cy, w * 0.11);
+        halo.addColorStop(0, 'rgba(255, 252, 235, 0.62)');
+        halo.addColorStop(0.35, 'rgba(226, 238, 255, 0.18)');
+        halo.addColorStop(1, 'rgba(226, 238, 255, 0)');
+        ctx.fillStyle = halo;
+        ctx.beginPath();
+        ctx.arc(cx, cy, w * 0.11, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
 
-      // Bokeh dolu tribün noktaları & hafif flaşlar
-      for (const dot of crowdDots) {
-        const dx = dot.x * w;
-        const dy = lerp(standTop + 24, horizonY - 14, dot.y);
-        if (dot.isFlash) {
-          const pulse = Math.max(0, Math.sin(time * dot.flashSpeed + dot.phase));
-          if (pulse > 0.92) {
-            ctx.fillStyle = `rgba(255, 255, 255, ${(pulse - 0.92) * 8})`;
+        // Koyu projektör gövdesi + 2x5 dairesel lamba
+        ctx.fillStyle = '#141923';
+        ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.roundRect(cx - 32, cy - 13, 64, 26, 5);
+        ctx.fill();
+        ctx.stroke();
+
+        for (let r = 0; r < 2; r++) {
+          for (let c = 0; c < 5; c++) {
+            const lx = cx - 22 + c * 11;
+            const ly = cy - 5 + r * 10;
+            ctx.fillStyle = '#fffbeb';
             ctx.beginPath();
-            ctx.arc(dx, dy, dot.r * 1.4, 0, Math.PI * 2);
+            ctx.arc(lx, ly, 3.2, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      };
+
+      drawFloodlightBank(w * 0.14, horizonY * 0.22, w * 0.36);
+      drawFloodlightBank(w * 0.86, horizonY * 0.22, w * 0.64);
+
+      // Kademeli stadyum tribünü
+      const standTop = horizonY * 0.44;
+      const standGrad = ctx.createLinearGradient(0, standTop, 0, horizonY);
+      standGrad.addColorStop(0, '#0b111d');
+      standGrad.addColorStop(1, '#121b2c');
+      ctx.fillStyle = standGrad;
+      ctx.fillRect(0, standTop, w, horizonY - standTop);
+
+      // Tribün sıraları
+      for (let i = 0; i < 5; i++) {
+        const sy = lerp(standTop + 8, horizonY - 24, i / 4.5);
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.05)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(0, sy);
+        ctx.lineTo(w, sy);
+        ctx.stroke();
+      }
+
+      // Stilize renkli taraftar silüetleri
+      for (const f of crowd) {
+        const fx = f.x * w;
+        const fy = lerp(standTop + 12, horizonY - 26, f.row / 4.5);
+        if (f.isFlash) {
+          const p = Math.sin(time * 2.2 + f.phase);
+          if (p > 0.94) {
+            ctx.fillStyle = 'rgba(255,255,255,0.85)';
+            ctx.beginPath();
+            ctx.arc(fx, fy - 4, 3.2, 0, Math.PI * 2);
             ctx.fill();
             continue;
           }
         }
-        ctx.fillStyle = dot.color;
+        ctx.globalAlpha = 0.28;
+        ctx.fillStyle = f.color;
         ctx.beginPath();
-        ctx.arc(dx, dy, dot.r, 0, Math.PI * 2);
+        ctx.roundRect(fx - 2.6, fy - 5, 5.2, 7.5, 2.5);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(fx, fy - 7.5, 2.2, 0, Math.PI * 2);
         ctx.fill();
       }
+      ctx.globalAlpha = 1;
 
-      // 3) 4 Projektör Kulesi & Hacimsel Işık Hüzmeleri
-      const floodlights = [
-        { x: w * 0.14, y: horizonY * 0.16, tx: w * 0.36, ty: h * 0.62 },
-        { x: w * 0.32, y: horizonY * 0.1, tx: w * 0.46, ty: h * 0.56 },
-        { x: w * 0.68, y: horizonY * 0.1, tx: w * 0.54, ty: h * 0.56 },
-        { x: w * 0.86, y: horizonY * 0.16, tx: w * 0.64, ty: h * 0.62 },
-      ];
-
-      ctx.save();
-      ctx.globalCompositeOperation = 'screen';
-      for (const fl of floodlights) {
-        // Işık hüzmesi konisi
-        const cone = ctx.createLinearGradient(fl.x, fl.y, fl.tx, fl.ty);
-        cone.addColorStop(0, 'rgba(219, 234, 254, 0.24)');
-        cone.addColorStop(0.55, 'rgba(186, 230, 253, 0.06)');
-        cone.addColorStop(1, 'rgba(186, 230, 253, 0)');
-        ctx.fillStyle = cone;
-        ctx.beginPath();
-        ctx.moveTo(fl.x - 12, fl.y);
-        ctx.lineTo(fl.x + 12, fl.y);
-        ctx.lineTo(fl.tx + w * 0.16, fl.ty);
-        ctx.lineTo(fl.tx - w * 0.16, fl.ty);
-        ctx.closePath();
-        ctx.fill();
-
-        // Projektör halosu
-        const halo = ctx.createRadialGradient(fl.x, fl.y, 2, fl.x, fl.y, w * 0.085);
-        halo.addColorStop(0, 'rgba(255, 255, 255, 0.92)');
-        halo.addColorStop(0.22, 'rgba(219, 234, 254, 0.45)');
-        halo.addColorStop(1, 'rgba(147, 197, 253, 0)');
-        ctx.fillStyle = halo;
-        ctx.beginPath();
-        ctx.arc(fl.x, fl.y, w * 0.085, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.restore();
-
-      // Hafif stadyum maç sisi
-      const mist = ctx.createLinearGradient(0, horizonY - 50, 0, horizonY + 35);
-      mist.addColorStop(0, 'rgba(186, 230, 253, 0)');
-      mist.addColorStop(0.5, 'rgba(148, 197, 255, 0.14)');
-      mist.addColorStop(1, 'rgba(15, 30, 50, 0)');
-      ctx.fillStyle = mist;
-      ctx.fillRect(0, horizonY - 50, w, 85);
-
-      // Sade koyu TV yayın reklam panosu şeridi (saha kenarı)
-      const boardH = Math.max(16, h * 0.032);
+      // Saha kenarı LED reklam panosu (Fun on Stream stili)
+      const boardH = Math.max(20, h * 0.036);
       const boardY = horizonY - boardH;
-      const boardGrad = ctx.createLinearGradient(0, boardY, 0, horizonY);
-      boardGrad.addColorStop(0, '#091529');
-      boardGrad.addColorStop(1, '#0d2240');
-      ctx.fillStyle = boardGrad;
+      ctx.fillStyle = '#0e1116';
       ctx.fillRect(0, boardY, w, boardH);
+      ctx.fillStyle = 'rgba(201, 243, 46, 0.12)';
+      ctx.fillRect(0, boardY, w, 2);
 
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(0, boardY);
-      ctx.lineTo(w, boardY);
-      ctx.stroke();
-
-      // Pano üstünde sade spor yayını şerit vurgusu
-      ctx.fillStyle = 'rgba(226, 232, 240, 0.25)';
-      ctx.font = `700 ${Math.round(boardH * 0.56)}px "Barlow Condensed", sans-serif`;
+      ctx.fillStyle = 'rgba(201, 243, 46, 0.85)';
+      ctx.font = `700 ${Math.round(boardH * 0.54)}px "Barlow Condensed", sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      const labels = ['KICK LIVE STADYUMU', 'PENALTI ARENA', 'CANLI YAYIN', 'KICK LIVE STADYUMU'];
-      for (let i = 0; i < labels.length; i++) {
-        ctx.fillText(labels[i], (w / labels.length) * (i + 0.5), boardY + boardH * 0.54);
+      const adItems = ['KICK PENALTI', 'CHAT İLE OYNA', 'KICK PENALTI', 'CHAT İLE OYNA'];
+      for (let i = 0; i < adItems.length; i++) {
+        ctx.fillText(adItems[i], (w / adItems.length) * (i + 0.5), boardY + boardH * 0.55);
       }
 
-      // 4) Islak Biçilmiş Gece Çimi (Perspektif Şeritler)
+      // Zümrüt biçilmiş gece çimi
       const pitchGrad = ctx.createLinearGradient(0, horizonY, 0, h);
-      pitchGrad.addColorStop(0, '#0d3b23');
-      pitchGrad.addColorStop(0.42, '#135431');
-      pitchGrad.addColorStop(1, '#0c3b22');
+      pitchGrad.addColorStop(0, '#134d2c');
+      pitchGrad.addColorStop(0.45, '#19663a');
+      pitchGrad.addColorStop(1, '#114728');
       ctx.fillStyle = pitchGrad;
       ctx.fillRect(0, horizonY, w, h - horizonY);
 
-      // Yatay çim şeritleri (perspektif aralıklı)
       const stripeCount = 9;
       for (let i = 0; i < stripeCount; i++) {
-        const t0 = Math.pow(i / stripeCount, 1.55);
-        const t1 = Math.pow((i + 1) / stripeCount, 1.55);
-        const y0 = lerp(horizonY, h, t0);
-        const y1 = lerp(horizonY, h, t1);
-        if (i % 2 === 0) {
-          ctx.fillStyle = 'rgba(255, 255, 255, 0.036)';
-          ctx.fillRect(0, y0, w, y1 - y0);
-        } else {
-          ctx.fillStyle = 'rgba(0, 0, 0, 0.07)';
-          ctx.fillRect(0, y0, w, y1 - y0);
-        }
+        const y0 = lerp(horizonY, h, Math.pow(i / stripeCount, 1.48));
+        const y1 = lerp(horizonY, h, Math.pow((i + 1) / stripeCount, 1.48));
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.045)' : 'rgba(0,0,0,0.065)';
+        ctx.fillRect(0, y0, w, y1 - y0);
       }
-
-      // Projektörlerin ıslak çimdeki yumuşak yansıması
-      const turfSheen = ctx.createRadialGradient(
-        w * 0.5,
-        horizonY + (h - horizonY) * 0.25,
-        20,
-        w * 0.5,
-        horizonY + (h - horizonY) * 0.35,
-        w * 0.52
-      );
-      turfSheen.addColorStop(0, 'rgba(134, 239, 172, 0.11)');
-      turfSheen.addColorStop(1, 'rgba(134, 239, 172, 0)');
-      ctx.fillStyle = turfSheen;
-      ctx.fillRect(0, horizonY, w, h - horizonY);
     };
 
-    const drawPitchMarkings = (w, h, goal, spotY, isTransparent) => {
+    const drawPitchLines = (w, h, goal, spotY, isTransparent) => {
       if (isTransparent) {
-        // OBS şeffaf modda sadece kale ve penaltı noktası altında yumuşak zemin gölgesi
-        const patchGrad = ctx.createRadialGradient(
+        const patch = ctx.createRadialGradient(
           w * 0.5,
-          goal.bottomY + 14,
+          goal.bottomY + 18,
           20,
           w * 0.5,
-          goal.bottomY + 32,
+          goal.bottomY + 28,
           goal.width * 0.72
         );
-        patchGrad.addColorStop(0, 'rgba(12, 54, 30, 0.72)');
-        patchGrad.addColorStop(0.65, 'rgba(9, 40, 23, 0.32)');
-        patchGrad.addColorStop(1, 'rgba(9, 40, 23, 0)');
-        ctx.fillStyle = patchGrad;
+        patch.addColorStop(0, 'rgba(17, 71, 40, 0.75)');
+        patch.addColorStop(1, 'rgba(17, 71, 40, 0)');
+        ctx.fillStyle = patch;
         ctx.beginPath();
-        ctx.ellipse(w * 0.5, goal.bottomY + 24, goal.width * 0.75, h * 0.08, 0, 0, Math.PI * 2);
+        ctx.ellipse(w * 0.5, goal.bottomY + 24, goal.width * 0.78, h * 0.08, 0, 0, Math.PI * 2);
         ctx.fill();
       }
 
       ctx.save();
-      ctx.strokeStyle = isTransparent
-        ? 'rgba(255, 255, 255, 0.62)'
-        : 'rgba(241, 245, 249, 0.72)';
-      ctx.lineWidth = Math.max(2, w * 0.0022);
-      ctx.lineCap = 'round';
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.78)';
+      ctx.lineWidth = Math.max(2, w * 0.0024);
 
       // Kale çizgisi
       ctx.beginPath();
@@ -415,105 +386,92 @@ export default function StadiumCanvas({
       ctx.stroke();
 
       if (!isTransparent) {
-        // 6 pas (altıpas) kutusu perspektif
-        const sixTopHalf = goal.width * 0.68;
-        const sixBotHalf = goal.width * 0.88;
-        const sixBotY = lerp(goal.bottomY, h, 0.25);
+        // Altıpas
+        const sixTop = goal.width * 0.66;
+        const sixBot = goal.width * 0.86;
+        const sixY = lerp(goal.bottomY, h, 0.24);
         ctx.beginPath();
-        ctx.moveTo(w * 0.5 - sixTopHalf, goal.bottomY);
-        ctx.lineTo(w * 0.5 - sixBotHalf, sixBotY);
-        ctx.lineTo(w * 0.5 + sixBotHalf, sixBotY);
-        ctx.lineTo(w * 0.5 + sixTopHalf, goal.bottomY);
+        ctx.moveTo(w * 0.5 - sixTop, goal.bottomY);
+        ctx.lineTo(w * 0.5 - sixBot, sixY);
+        ctx.lineTo(w * 0.5 + sixBot, sixY);
+        ctx.lineTo(w * 0.5 + sixTop, goal.bottomY);
         ctx.stroke();
 
-        // 18 pas (ceza sahası) kenar çizgileri
-        const boxTopHalf = goal.width * 1.12;
-        const boxBotHalf = w * 0.64;
+        // Ceza sahası
+        const boxTop = goal.width * 1.1;
+        const boxBot = w * 0.62;
         ctx.beginPath();
-        ctx.moveTo(w * 0.5 - boxTopHalf, goal.bottomY);
-        ctx.lineTo(w * 0.5 - boxBotHalf, h * 0.96);
-        ctx.moveTo(w * 0.5 + boxTopHalf, goal.bottomY);
-        ctx.lineTo(w * 0.5 + boxBotHalf, h * 0.96);
+        ctx.moveTo(w * 0.5 - boxTop, goal.bottomY);
+        ctx.lineTo(w * 0.5 - boxBot, h * 0.96);
+        ctx.moveTo(w * 0.5 + boxTop, goal.bottomY);
+        ctx.lineTo(w * 0.5 + boxBot, h * 0.96);
         ctx.stroke();
       }
 
       // Penaltı noktası
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
+      ctx.fillStyle = '#ffffff';
       ctx.beginPath();
-      ctx.ellipse(w * 0.5, spotY + 4, Math.max(7, w * 0.0075), Math.max(3, w * 0.003), 0, 0, Math.PI * 2);
+      ctx.ellipse(w * 0.5, spotY + 4, 8, 3.4, 0, 0, Math.PI * 2);
       ctx.fill();
-
       ctx.restore();
     };
 
-    const drawGoalAndNet = (w, goal, state, activeShot) => {
+    const drawGoalAndGrid = (goal, state, shotObj) => {
       const { left, right, topY, bottomY, width, height } = goal;
       const depthX = width * 0.085;
       const depthY = height * 0.14;
-
       const backLeft = left + depthX;
       const backRight = right - depthX;
       const backTopY = topY + depthY;
       const backBottomY = bottomY - depthY * 0.35;
 
-      // Kale içi hafif derinlik gölgesi
-      const innerShadow = ctx.createLinearGradient(0, topY, 0, bottomY);
-      innerShadow.addColorStop(0, 'rgba(3, 8, 18, 0.48)');
-      innerShadow.addColorStop(1, 'rgba(4, 18, 12, 0.25)');
-      ctx.fillStyle = innerShadow;
+      // Kale içi hafif gölge
+      const inner = ctx.createLinearGradient(0, topY, 0, bottomY);
+      inner.addColorStop(0, 'rgba(5, 10, 18, 0.45)');
+      inner.addColorStop(1, 'rgba(6, 26, 16, 0.22)');
+      ctx.fillStyle = inner;
       ctx.fillRect(left, topY, width, height);
 
-      // 1) Spring-Mass Arka File Ağı
+      // Spring-mass file ağı
       ctx.save();
-      ctx.strokeStyle = 'rgba(226, 232, 240, 0.34)';
-      ctx.lineWidth = 1.15;
+      ctx.strokeStyle = 'rgba(226, 232, 240, 0.32)';
+      ctx.lineWidth = 1.1;
 
-      const getBackPoint = (r, c) => {
-        const u = c / NET_COLS;
-        const v = r / NET_ROWS;
-        const node = netNodes[r][c];
-        return {
-          x: lerp(backLeft, backRight, u) + node.ox,
-          y: lerp(backTopY, backBottomY, v) + node.oy,
-        };
-      };
+      const pt = (r, c) => ({
+        x: lerp(backLeft, backRight, c / NET_COLS) + netNodes[r][c].ox,
+        y: lerp(backTopY, backBottomY, r / NET_ROWS) + netNodes[r][c].oy,
+      });
 
-      // Yatay arka ağ çizgileri
       for (let r = 0; r <= NET_ROWS; r++) {
         ctx.beginPath();
         for (let c = 0; c <= NET_COLS; c++) {
-          const p = getBackPoint(r, c);
+          const p = pt(r, c);
           if (c === 0) ctx.moveTo(p.x, p.y);
           else ctx.lineTo(p.x, p.y);
         }
         ctx.stroke();
       }
-
-      // Dikey arka ağ çizgileri
       for (let c = 0; c <= NET_COLS; c++) {
         ctx.beginPath();
         for (let r = 0; r <= NET_ROWS; r++) {
-          const p = getBackPoint(r, c);
+          const p = pt(r, c);
           if (r === 0) ctx.moveTo(p.x, p.y);
           else ctx.lineTo(p.x, p.y);
         }
         ctx.stroke();
       }
 
-      // Sol & Sağ yan fileler + üst tavan filesi
-      ctx.strokeStyle = 'rgba(226, 232, 240, 0.24)';
+      // Yan ve üst file
+      ctx.strokeStyle = 'rgba(226, 232, 240, 0.22)';
       for (let r = 0; r <= NET_ROWS; r++) {
         const v = r / NET_ROWS;
-        const fy = lerp(topY, bottomY, v);
-        const by = lerp(backTopY, backBottomY, v);
         ctx.beginPath();
-        ctx.moveTo(left, fy);
-        ctx.lineTo(backLeft, by);
-        ctx.moveTo(right, fy);
-        ctx.lineTo(backRight, by);
+        ctx.moveTo(left, lerp(topY, bottomY, v));
+        ctx.lineTo(backLeft, lerp(backTopY, backBottomY, v));
+        ctx.moveTo(right, lerp(topY, bottomY, v));
+        ctx.lineTo(backRight, lerp(backTopY, backBottomY, v));
         ctx.stroke();
       }
-
       for (let c = 0; c <= NET_COLS; c += 2) {
         const u = c / NET_COLS;
         ctx.beginPath();
@@ -521,210 +479,143 @@ export default function StadiumCanvas({
         ctx.lineTo(lerp(backLeft, backRight, u), backTopY);
         ctx.stroke();
       }
-
-      // Arka destek çubukları
-      ctx.strokeStyle = 'rgba(148, 163, 184, 0.42)';
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.moveTo(left, topY);
-      ctx.lineTo(backLeft, backTopY);
-      ctx.lineTo(backLeft, backBottomY);
-      ctx.moveTo(right, topY);
-      ctx.lineTo(backRight, backTopY);
-      ctx.lineTo(backRight, backBottomY);
-      ctx.stroke();
       ctx.restore();
 
-      // 2) Taktik Analiz 1–6 Kale Bölgeleri
-      const cellW = width / 3;
-      const cellH = height / 2;
-      const timeoutZone = state?.publicSettings?.timeoutZone || 5;
-      const result = state?.phase === 'RESOLVING' ? state.lastResult : null;
-      const showResultHighlights = Boolean(result && activeShot && activeShot.elapsed > 0.2);
+      // Fun on Stream tarzı 2x3 kesikli lime-sarı 1–6 kale bölgesi ızgarası
+      const phase = state?.phase || 'IDLE';
+      const showGrid =
+        phase === 'SHOOTER_TURN' || phase === 'RUNUP' || phase === 'RESOLVING';
 
-      ctx.save();
-      // İnce yarı şeffaf taktik bölme çizgileri
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
-      ctx.lineWidth = 1;
-      ctx.setLineDash([5, 5]);
-      ctx.beginPath();
-      ctx.moveTo(left + cellW, topY + 4);
-      ctx.lineTo(left + cellW, bottomY - 4);
-      ctx.moveTo(left + cellW * 2, topY + 4);
-      ctx.lineTo(left + cellW * 2, bottomY - 4);
-      ctx.moveTo(left + 4, topY + cellH);
-      ctx.lineTo(right - 4, topY + cellH);
-      ctx.stroke();
-      ctx.setLineDash([]);
+      if (showGrid) {
+        const cellW = width / 3;
+        const cellH = height / 2;
+        const isDimmed = phase === 'RUNUP';
+        const result = phase === 'RESOLVING' ? state?.lastResult : null;
 
-      for (let zone = 1; zone <= 6; zone++) {
-        const col = (zone - 1) % 3;
-        const row = zone <= 3 ? 0 : 1;
-        const cx = left + col * cellW;
-        const cy = topY + row * cellH;
-        const midX = cx + cellW * 0.5;
-        const midY = cy + cellH * 0.5;
+        ctx.save();
+        ctx.strokeStyle = isDimmed
+          ? 'rgba(201, 243, 46, 0.22)'
+          : 'rgba(201, 243, 46, 0.55)';
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash([6, 6]);
+        ctx.beginPath();
+        ctx.moveTo(left + cellW, topY + 4);
+        ctx.lineTo(left + cellW, bottomY - 4);
+        ctx.moveTo(left + cellW * 2, topY + 4);
+        ctx.lineTo(left + cellW * 2, bottomY - 4);
+        ctx.moveTo(left + 4, topY + cellH);
+        ctx.lineTo(right - 4, topY + cellH);
+        ctx.stroke();
+        ctx.setLineDash([]);
 
-        // Sonuç anında yumuşak radyal ışık vurguları
-        if (showResultHighlights) {
-          const isShot = result.shotZone === zone;
-          const isKeeper = result.keeperZone === zone;
+        for (let z = 1; z <= 6; z++) {
+          const col = (z - 1) % 3;
+          const row = z <= 3 ? 0 : 1;
+          const cx = left + col * cellW;
+          const cy = topY + row * cellH;
+          const midX = cx + cellW * 0.5;
+          const midY = cy + cellH * 0.5;
 
-          if (isShot || isKeeper) {
-            const rad = Math.max(cellW, cellH) * 0.62;
-            const glow = ctx.createRadialGradient(midX, midY, 6, midX, midY, rad);
-            if (isShot && result.outcome === 'GOAL') {
-              glow.addColorStop(0, 'rgba(34, 197, 94, 0.44)');
-              glow.addColorStop(1, 'rgba(34, 197, 94, 0)');
-            } else if (isShot && result.outcome === 'SAVE') {
-              glow.addColorStop(0, 'rgba(239, 68, 68, 0.44)');
-              glow.addColorStop(1, 'rgba(239, 68, 68, 0)');
-            } else if (isKeeper) {
-              glow.addColorStop(0, 'rgba(56, 189, 248, 0.34)');
-              glow.addColorStop(1, 'rgba(56, 189, 248, 0)');
-            }
-            ctx.fillStyle = glow;
-            ctx.fillRect(cx + 2, cy + 2, cellW - 4, cellH - 4);
+          if (result && result.shotZone === z) {
+            ctx.fillStyle =
+              result.outcome === 'GOAL'
+                ? 'rgba(201, 243, 46, 0.34)'
+                : 'rgba(240, 82, 82, 0.34)';
+            ctx.fillRect(cx + 3, cy + 3, cellW - 6, cellH - 6);
           }
+
+          const numSize = Math.round(Math.min(cellW, cellH) * 0.38);
+          ctx.font = `800 ${numSize}px "Barlow Condensed", sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillStyle =
+            result && result.shotZone === z
+              ? '#ffffff'
+              : isDimmed
+                ? 'rgba(201, 243, 46, 0.28)'
+                : 'rgba(201, 243, 46, 0.85)';
+          ctx.fillText(String(z), midX, midY);
         }
-
-        // Modern yarı şeffaf rakamlar (1-6)
-        const numSize = Math.round(Math.min(cellW, cellH) * 0.34);
-        ctx.font = `700 ${numSize}px "Barlow Condensed", sans-serif`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillStyle =
-          showResultHighlights && result.shotZone === zone
-            ? 'rgba(255, 255, 255, 0.92)'
-            : 'rgba(255, 255, 255, 0.34)';
-        ctx.fillText(String(zone), midX, midY - (zone === timeoutZone ? 6 : 0));
-
-        // Varsayılan süre sonu hedef etiketi (5 - Alt Orta veya 2 - Üst Orta)
-        if (zone === timeoutZone) {
-          const pillW = Math.min(cellW * 0.72, 86);
-          const pillH = 18;
-          const pillX = midX - pillW / 2;
-          const pillY = midY + numSize * 0.46;
-
-          ctx.fillStyle = 'rgba(15, 23, 42, 0.68)';
-          ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
-          ctx.lineWidth = 1;
-          ctx.beginPath();
-          ctx.roundRect(pillX, pillY, pillW, pillH, 4);
-          ctx.fill();
-          ctx.stroke();
-
-          ctx.font = '600 9.5px "Inter", sans-serif';
-          ctx.fillStyle = 'rgba(226, 232, 240, 0.85)';
-          ctx.fillText('SÜRE SONU', midX, pillY + pillH / 2 + 0.5);
-        }
+        ctx.restore();
       }
-      ctx.restore();
 
-      // 3) Metalik Kale Direkleri & Üst Direk (Parlama + Gölge)
-      const postW = Math.max(7, width * 0.017);
-
-      // Zemin gölgesi
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+      // Metalik beyaz kale direkleri
+      const postW = Math.max(8, width * 0.019);
+      ctx.fillStyle = 'rgba(0,0,0,0.34)';
       ctx.beginPath();
       ctx.ellipse(left, bottomY + 3, postW * 1.4, postW * 0.55, 0, 0, Math.PI * 2);
       ctx.ellipse(right, bottomY + 3, postW * 1.4, postW * 0.55, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Sol direk
-      const leftGrad = ctx.createLinearGradient(left - postW / 2, 0, left + postW / 2, 0);
-      leftGrad.addColorStop(0, '#cbd5e1');
-      leftGrad.addColorStop(0.35, '#ffffff');
-      leftGrad.addColorStop(0.75, '#e2e8f0');
-      leftGrad.addColorStop(1, '#64748b');
-      ctx.fillStyle = leftGrad;
-      ctx.fillRect(left - postW / 2, topY - postW / 2, postW, height + postW / 2);
+      const drawPost = (x, y, pw, ph, horizontal) => {
+        const g = horizontal
+          ? ctx.createLinearGradient(0, y, 0, y + ph)
+          : ctx.createLinearGradient(x, 0, x + pw, 0);
+        g.addColorStop(0, '#cbd5e1');
+        g.addColorStop(0.4, '#ffffff');
+        g.addColorStop(1, '#64748b');
+        ctx.fillStyle = g;
+        ctx.fillRect(x, y, pw, ph);
+      };
 
-      // Sağ direk
-      const rightGrad = ctx.createLinearGradient(right - postW / 2, 0, right + postW / 2, 0);
-      rightGrad.addColorStop(0, '#64748b');
-      rightGrad.addColorStop(0.28, '#e2e8f0');
-      rightGrad.addColorStop(0.65, '#ffffff');
-      rightGrad.addColorStop(1, '#cbd5e1');
-      ctx.fillStyle = rightGrad;
-      ctx.fillRect(right - postW / 2, topY - postW / 2, postW, height + postW / 2);
-
-      // Üst direk (crossbar)
-      const crossGrad = ctx.createLinearGradient(0, topY - postW / 2, 0, topY + postW / 2);
-      crossGrad.addColorStop(0, '#ffffff');
-      crossGrad.addColorStop(0.55, '#e2e8f0');
-      crossGrad.addColorStop(1, '#64748b');
-      ctx.fillStyle = crossGrad;
-      ctx.fillRect(left - postW / 2, topY - postW / 2, width + postW, postW);
+      drawPost(left - postW / 2, topY - postW / 2, postW, height + postW / 2, false);
+      drawPost(right - postW / 2, topY - postW / 2, postW, height + postW / 2, false);
+      drawPost(left - postW / 2, topY - postW / 2, width + postW, postW, true);
     };
 
-    const drawGoalkeeper = (goal, time, activeShot) => {
+    const drawGoalkeeper = (goal, time, phase, diveZone, diveProgress) => {
       const baseX = (goal.left + goal.right) * 0.5;
-      const baseY = goal.bottomY + 2;
-      const scale = goal.height / 215;
+      const baseY = goal.bottomY + 4;
+      const scale = goal.height / 210;
 
-      // Varsayılan bekleme duruşu (nefes alma + hafif sağa-sola sekme)
-      let x = baseX + Math.sin(time * 2.5) * 7 * scale;
-      let y = baseY - Math.abs(Math.sin(time * 5.0)) * 3.5 * scale;
-      let bodyAngle = Math.sin(time * 2.5) * 0.04;
-      let leftArmAngle = -0.85 + Math.sin(time * 3.2) * 0.08;
-      let rightArmAngle = 0.85 - Math.sin(time * 3.2) * 0.08;
-      let legSpread = 0.24 + Math.abs(Math.sin(time * 5.0)) * 0.05;
-      let crouch = 6 * scale + Math.sin(time * 5.0) * 2.2 * scale;
-      let groundShadowScale = 1;
+      let x = baseX + Math.sin(time * 2.6) * 5 * scale;
+      let y = baseY - Math.abs(Math.sin(time * 5.2)) * 3 * scale;
+      let bodyAngle = Math.sin(time * 2.6) * 0.035;
+      let leftArm = -0.92 + Math.sin(time * 3.4) * 0.08;
+      let rightArm = 0.92 - Math.sin(time * 3.4) * 0.08;
+      let legSpread = 0.28 + Math.abs(Math.sin(time * 5.2)) * 0.04;
+      let crouch = 7 * scale;
+      let shadowScale = 1;
 
-      if (activeShot && activeShot.result?.keeperZone) {
-        const kz = activeShot.result.keeperZone;
-        const { nx, ny, col, row } = getZoneNormalized(kz);
+      if ((phase === 'RUNUP' || phase === 'RESOLVING') && diveProgress > 0) {
+        const { nx, ny, col, row } = getZoneNormalized(diveZone);
         const targetX = lerp(goal.left, goal.right, nx);
         const targetY = lerp(goal.topY, goal.bottomY, ny);
-
-        // Kaleci şutun hemen başında reaksiyon verip dalışa geçer
-        const diveT = easeOutCubic((activeShot.elapsed - 0.06) / 0.56);
-        // İniş fazı
-        const landT = clamp01((activeShot.elapsed - 0.85) / 0.45);
-
+        const diveT = easeOutCubic(diveProgress);
         const dir = col === 0 ? -1 : col === 2 ? 1 : 0;
 
         if (dir !== 0) {
-          // Yan köşelere tam uzanarak dalış
-          const divePeakX = lerp(baseX, targetX - dir * 18 * scale, diveT);
-          const divePeakY =
+          x = lerp(baseX, targetX - dir * 16 * scale, diveT);
+          y =
             row === 0
-              ? lerp(baseY, targetY + 32 * scale, diveT)
-              : lerp(baseY, goal.bottomY + 6 * scale, diveT);
-
-          x = divePeakX;
-          y = lerp(divePeakY, goal.bottomY + 10 * scale, easeInOutQuad(landT));
-
-          const maxAngle = row === 0 ? dir * 1.18 : dir * 1.38;
-          bodyAngle = lerp(0, maxAngle, diveT);
-          leftArmAngle = dir < 0 ? lerp(-0.85, -2.75, diveT) : lerp(-0.85, -2.35, diveT);
-          rightArmAngle = dir > 0 ? lerp(0.85, 2.75, diveT) : lerp(0.85, 2.35, diveT);
-          legSpread = lerp(0.25, 0.14, diveT);
+              ? lerp(baseY, targetY + 34 * scale, diveT)
+              : lerp(baseY, goal.bottomY + 8 * scale, diveT);
+          bodyAngle = lerp(0, row === 0 ? dir * 1.15 : dir * 1.38, diveT);
+          leftArm = dir < 0 ? lerp(-0.9, -2.75, diveT) : lerp(-0.9, -2.3, diveT);
+          rightArm = dir > 0 ? lerp(0.9, 2.75, diveT) : lerp(0.9, 2.3, diveT);
+          legSpread = lerp(0.28, 0.14, diveT);
           crouch = 0;
-          groundShadowScale = lerp(1, 1.45, diveT);
-        } else {
-          // Orta sütun (2: Üst Orta sıçrama, 5: Alt Orta çökme/kapanma)
+          shadowScale = lerp(1, 1.45, diveT);
+        } else if (row === 0) {
+          // Üst Orta (2) sıçrama
+          const jump = Math.sin(clamp01(diveProgress) * Math.PI * 0.78);
           x = baseX;
-          if (row === 0) {
-            const jump = Math.sin(clamp01((activeShot.elapsed - 0.06) / 0.8) * Math.PI);
-            y = baseY - jump * 46 * scale;
-            leftArmAngle = lerp(-0.85, -2.85, diveT);
-            rightArmAngle = lerp(0.85, 2.85, diveT);
-            crouch = 0;
-            groundShadowScale = 1 - jump * 0.25;
-          } else {
-            y = baseY + 6 * scale * diveT;
-            crouch = lerp(6, 24, diveT) * scale;
-            leftArmAngle = lerp(-0.85, -0.45, diveT);
-            rightArmAngle = lerp(0.85, 0.45, diveT);
-            legSpread = lerp(0.24, 0.42, diveT);
-          }
+          y = baseY - jump * 48 * scale;
+          leftArm = lerp(-0.9, -2.85, diveT);
+          rightArm = lerp(0.9, 2.85, diveT);
+          crouch = 0;
+          shadowScale = 1 - jump * 0.25;
+        } else {
+          // Alt Orta (5) kapanma
+          x = baseX;
+          y = baseY + 4 * scale * diveT;
+          crouch = lerp(7, 22, diveT) * scale;
+          leftArm = lerp(-0.9, -0.5, diveT);
+          rightArm = lerp(0.9, 0.5, diveT);
+          legSpread = lerp(0.28, 0.42, diveT);
         }
       }
 
-      // Özel kaleci görseli yüklüyse onu çiz
       const customKeeper = assetsRef.current.keeper;
       if (customKeeper) {
         ctx.save();
@@ -737,29 +628,19 @@ export default function StadiumCanvas({
         return;
       }
 
-      // Zemin gölgesi
-      ctx.save();
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
+      // Gölge
+      ctx.fillStyle = 'rgba(0,0,0,0.42)';
       ctx.beginPath();
-      ctx.ellipse(
-        x,
-        goal.bottomY + 6,
-        28 * scale * groundShadowScale,
-        7 * scale,
-        0,
-        0,
-        Math.PI * 2
-      );
+      ctx.ellipse(x, goal.bottomY + 6, 28 * scale * shadowScale, 7 * scale, 0, 0, Math.PI * 2);
       ctx.fill();
-      ctx.restore();
 
       ctx.save();
       ctx.translate(x, y - 48 * scale + crouch * 0.55);
       ctx.rotate(bodyAngle);
 
-      const limb = (x1, y1, x2, y2, widthPx, color) => {
+      const limb = (x1, y1, x2, y2, wPx, color) => {
         ctx.strokeStyle = color;
-        ctx.lineWidth = widthPx;
+        ctx.lineWidth = wPx;
         ctx.lineCap = 'round';
         ctx.beginPath();
         ctx.moveTo(x1, y1);
@@ -767,97 +648,70 @@ export default function StadiumCanvas({
         ctx.stroke();
       };
 
-      // Bacaklar & şort & çorap & krampon
       const hipY = 14 * scale;
       const footY = 48 * scale - crouch * 0.55;
-      const leftFootX = -Math.sin(legSpread) * 44 * scale;
-      const rightFootX = Math.sin(legSpread) * 44 * scale;
+      const lxFoot = -Math.sin(legSpread) * 44 * scale;
+      const rxFoot = Math.sin(legSpread) * 44 * scale;
 
-      // Şort / üst bacak
-      limb(-6 * scale, hipY, leftFootX * 0.55, lerp(hipY, footY, 0.52), 11 * scale, '#0f172a');
-      limb(6 * scale, hipY, rightFootX * 0.55, lerp(hipY, footY, 0.52), 11 * scale, '#0f172a');
+      // Siyah şort & çorap
+      limb(-6 * scale, hipY, lxFoot * 0.55, lerp(hipY, footY, 0.52), 11 * scale, '#111827');
+      limb(6 * scale, hipY, rxFoot * 0.55, lerp(hipY, footY, 0.52), 11 * scale, '#111827');
+      limb(lxFoot * 0.55, lerp(hipY, footY, 0.52), lxFoot, footY, 7.5 * scale, '#1f2937');
+      limb(rxFoot * 0.55, lerp(hipY, footY, 0.52), rxFoot, footY, 7.5 * scale, '#1f2937');
 
-      // Konç / alt bacak
-      limb(leftFootX * 0.55, lerp(hipY, footY, 0.52), leftFootX, footY, 7.5 * scale, '#e2e8f0');
-      limb(rightFootX * 0.55, lerp(hipY, footY, 0.52), rightFootX, footY, 7.5 * scale, '#e2e8f0');
-
-      // Kramponlar
-      ctx.fillStyle = '#1e293b';
+      // Krampon
+      ctx.fillStyle = '#090d16';
       ctx.beginPath();
-      ctx.ellipse(leftFootX - 2 * scale, footY + 1, 7.5 * scale, 4 * scale, 0, 0, Math.PI * 2);
-      ctx.ellipse(rightFootX + 2 * scale, footY + 1, 7.5 * scale, 4 * scale, 0, 0, Math.PI * 2);
+      ctx.ellipse(lxFoot - 2 * scale, footY + 1, 7.5 * scale, 4 * scale, 0, 0, Math.PI * 2);
+      ctx.ellipse(rxFoot + 2 * scale, footY + 1, 7.5 * scale, 4 * scale, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Gövde (Modern kaleci forması — koyu zümrüt/amber detaylı)
-      const torsoGrad = ctx.createLinearGradient(-15 * scale, -22 * scale, 15 * scale, 16 * scale);
-      torsoGrad.addColorStop(0, '#f59e0b');
-      torsoGrad.addColorStop(0.55, '#d97706');
-      torsoGrad.addColorStop(1, '#92400e');
-      ctx.fillStyle = torsoGrad;
+      // Canlı Kırmızı Kaleci Forması (Fun on Stream stili yüksek kontrast)
+      const torso = ctx.createLinearGradient(-15 * scale, -22 * scale, 15 * scale, 16 * scale);
+      torso.addColorStop(0, '#f05252');
+      torso.addColorStop(0.6, '#dc2626');
+      torso.addColorStop(1, '#991b1b');
+      ctx.fillStyle = torso;
       ctx.beginPath();
       ctx.roundRect(-14 * scale, -22 * scale, 28 * scale, 37 * scale, 8 * scale);
       ctx.fill();
 
-      // Forma yaka ve omuz detayı
-      ctx.strokeStyle = 'rgba(15, 23, 42, 0.55)';
-      ctx.lineWidth = 2 * scale;
-      ctx.beginPath();
-      ctx.moveTo(-7 * scale, -22 * scale);
-      ctx.quadraticCurveTo(0, -16 * scale, 7 * scale, -22 * scale);
-      ctx.stroke();
-
-      // Şort beli
-      ctx.fillStyle = '#0f172a';
+      ctx.fillStyle = '#111827';
       ctx.beginPath();
       ctx.roundRect(-13.5 * scale, 10 * scale, 27 * scale, 11 * scale, 3 * scale);
       ctx.fill();
 
-      // Kollar & Eldivenler
-      const shoulderY = -17 * scale;
+      // Uzun kollu kırmızı forma kolları & elektrik lime-sarı eldivenler
+      const shY = -17 * scale;
       const armLen = 31 * scale;
+      const lx = -12 * scale + Math.sin(leftArm) * armLen;
+      const ly = shY + Math.cos(leftArm) * armLen;
+      const rx = 12 * scale + Math.sin(rightArm) * armLen;
+      const ry = shY + Math.cos(rightArm) * armLen;
 
-      const lx = -12 * scale + Math.sin(leftArmAngle) * armLen;
-      const ly = shoulderY + Math.cos(leftArmAngle) * armLen;
-      const rx = 12 * scale + Math.sin(rightArmAngle) * armLen;
-      const ry = shoulderY + Math.cos(rightArmAngle) * armLen;
+      limb(-12 * scale, shY, lx, ly, 7.5 * scale, '#dc2626');
+      limb(12 * scale, shY, rx, ry, 7.5 * scale, '#ef4444');
 
-      limb(-12 * scale, shoulderY, lx, ly, 7.5 * scale, '#d97706');
-      limb(12 * scale, shoulderY, rx, ry, 7.5 * scale, '#f59e0b');
-
-      // Kaleci eldivenleri (beyaz/siyah dolgulu)
       const drawGlove = (gx, gy) => {
-        ctx.fillStyle = '#f8fafc';
-        ctx.strokeStyle = '#0f172a';
-        ctx.lineWidth = 1.6 * scale;
+        ctx.fillStyle = '#c9f32e';
+        ctx.strokeStyle = '#111827';
+        ctx.lineWidth = 1.8 * scale;
         ctx.beginPath();
-        ctx.arc(gx, gy, 6.2 * scale, 0, Math.PI * 2);
+        ctx.arc(gx, gy, 6.5 * scale, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
       };
       drawGlove(lx, ly);
       drawGlove(rx, ry);
 
-      // Boyun & Baş
+      // Baş
       ctx.fillStyle = '#e5b899';
       ctx.fillRect(-3.5 * scale, -27 * scale, 7 * scale, 6 * scale);
-
-      const headGrad = ctx.createRadialGradient(
-        -2 * scale,
-        -36 * scale,
-        2 * scale,
-        0,
-        -34 * scale,
-        11 * scale
-      );
-      headGrad.addColorStop(0, '#f3cfb6');
-      headGrad.addColorStop(1, '#c59272');
-      ctx.fillStyle = headGrad;
+      ctx.fillStyle = '#f1c7a9';
       ctx.beginPath();
       ctx.arc(0, -34 * scale, 9.8 * scale, 0, Math.PI * 2);
       ctx.fill();
-
-      // Saç silüeti
-      ctx.fillStyle = '#1e1b18';
+      ctx.fillStyle = '#18181b';
       ctx.beginPath();
       ctx.arc(0, -36 * scale, 9.6 * scale, Math.PI * 1.05, Math.PI * 1.95);
       ctx.closePath();
@@ -866,19 +720,162 @@ export default function StadiumCanvas({
       ctx.restore();
     };
 
-    const drawMatchBall = (x, y, radius, spinAngle, groundY) => {
-      // Yerdeki yüksekliğe göre ayrılan & bulanıklaşan gölge
-      const heightAboveGround = Math.max(0, groundY - y);
-      const shadowAlpha = Math.max(0.12, 0.5 - heightAboveGround / 320);
-      const shadowRx = radius * (1.05 + heightAboveGround / 260);
-      const shadowRy = radius * 0.36 * (1 + heightAboveGround / 360);
+    /**
+     * Arkadan Görünen Atıcı Karakteri (Penaltı Noktası + Koşu + Şut + İsim Etiketi)
+     */
+    const drawShooterBehind = (w, h, spotY, state, shotObj, time) => {
+      const phase = state?.phase;
+      if (phase !== 'SHOOTER_TURN' && phase !== 'RUNUP' && phase !== 'RESOLVING') return;
+
+      const shooterName =
+        shotObj?.data?.shooter || state?.currentShooter || state?.lastResult?.shooter;
+      const jerseyColor =
+        shotObj?.data?.shooterColor ||
+        state?.currentShooterColor ||
+        state?.lastResult?.shooterColor ||
+        '#38bdf8';
+
+      if (!shooterName) return;
+
+      const scale = Math.max(0.75, Math.min(1.2, h / 720));
+      const startX = w * 0.5 - 64 * scale;
+      const startY = spotY + 72 * scale;
+      const kickX = w * 0.5 - 16 * scale;
+      const kickY = spotY + 12 * scale;
+
+      let sx = startX;
+      let sy = startY;
+      let stride = Math.sin(time * 2.4) * 0.06;
+      let kickSwing = 0;
+
+      if (shotObj) {
+        const runT = clamp01(shotObj.elapsedSec / shotObj.runupSec);
+        const eased = easeInOutQuad(runT);
+        sx = lerp(startX, kickX, eased);
+        sy = lerp(startY, kickY, eased);
+
+        if (runT < 1) {
+          stride = Math.sin(runT * Math.PI * 5) * 0.42;
+        } else {
+          const followT = clamp01((shotObj.elapsedSec - shotObj.runupSec) / 0.35);
+          kickSwing = Math.sin(followT * Math.PI) * 0.7;
+          stride = 0.12;
+        }
+      }
+
+      // Zemin gölgesi
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.44)';
+      ctx.beginPath();
+      ctx.ellipse(sx, sy + 6 * scale, 26 * scale, 8 * scale, 0, 0, Math.PI * 2);
+      ctx.fill();
 
       ctx.save();
+      ctx.translate(sx, sy - 66 * scale);
+
+      const limb = (x1, y1, x2, y2, wPx, color) => {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = wPx;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+      };
+
+      // Sol destek bacağı & sağ şut bacağı
+      const hipY = 18 * scale;
+      const leftFootX = -11 * scale - stride * 14 * scale;
+      const leftFootY = 66 * scale - Math.abs(stride) * 8 * scale;
+      const rightFootX = 12 * scale + stride * 16 * scale + kickSwing * 22 * scale;
+      const rightFootY = 66 * scale - kickSwing * 24 * scale;
+
+      // Siyah şort & çorap
+      limb(-8 * scale, hipY, leftFootX * 0.65, lerp(hipY, leftFootY, 0.52), 14 * scale, '#111827');
+      limb(8 * scale, hipY, rightFootX * 0.65, lerp(hipY, rightFootY, 0.52), 14 * scale, '#111827');
+      limb(leftFootX * 0.65, lerp(hipY, leftFootY, 0.52), leftFootX, leftFootY, 9.5 * scale, '#1f2937');
+      limb(rightFootX * 0.65, lerp(hipY, rightFootY, 0.52), rightFootX, rightFootY, 9.5 * scale, '#1f2937');
+
+      // Kramponlar
+      ctx.fillStyle = '#090d16';
+      ctx.beginPath();
+      ctx.ellipse(leftFootX, leftFootY + 2 * scale, 9 * scale, 5 * scale, 0, 0, Math.PI * 2);
+      ctx.ellipse(rightFootX, rightFootY + 2 * scale, 9 * scale, 5 * scale, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Forma (Oyuncunun renk rozetiyle eşleşen forma!)
+      ctx.fillStyle = jerseyColor;
+      ctx.beginPath();
+      ctx.roundRect(-20 * scale, -28 * scale, 40 * scale, 48 * scale, 10 * scale);
+      ctx.fill();
+
+      // Sırt gölge ve numara detayı
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.16)';
+      ctx.fillRect(0, -28 * scale, 20 * scale, 48 * scale);
+
+      ctx.fillStyle = '#111827';
+      ctx.beginPath();
+      ctx.roundRect(-19 * scale, 14 * scale, 38 * scale, 14 * scale, 4 * scale);
+      ctx.fill();
+
+      // Kollar
+      limb(-18 * scale, -20 * scale, -30 * scale - kickSwing * 10 * scale, 6 * scale - stride * 12 * scale, 9.5 * scale, jerseyColor);
+      limb(18 * scale, -20 * scale, 30 * scale + kickSwing * 8 * scale, 6 * scale + stride * 12 * scale, 9.5 * scale, jerseyColor);
+
+      // Baş (arkadan görünüm)
+      ctx.fillStyle = '#e5b899';
+      ctx.fillRect(-5 * scale, -35 * scale, 10 * scale, 8 * scale);
+      ctx.fillStyle = '#18181b';
+      ctx.beginPath();
+      ctx.arc(0, -44 * scale, 13 * scale, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.restore();
+
+      // Oyuncunun solunda yüzen renkli noktalı isim etiketi (Fun on Stream stili)
+      ctx.save();
+      ctx.font = `700 ${Math.round(14 * scale)}px "Inter", sans-serif`;
+      const textW = ctx.measureText(shooterName).width;
+      const padX = 12 * scale;
+      const pillW = textW + padX * 2 + 16 * scale;
+      const pillH = 28 * scale;
+      const pillX = sx - 38 * scale - pillW;
+      const pillY = sy - 86 * scale;
+
+      ctx.fillStyle = 'rgba(17, 19, 22, 0.9)';
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.roundRect(pillX, pillY, pillW, pillH, 999);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = jerseyColor;
+      ctx.beginPath();
+      ctx.arc(pillX + 13 * scale, pillY + pillH * 0.5, 4.5 * scale, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#f8fafc';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(shooterName, pillX + 24 * scale, pillY + pillH * 0.5 + 0.5);
+      ctx.restore();
+    };
+
+    const drawMatchBall = (x, y, radius, spinAngle, groundY) => {
+      const hAbove = Math.max(0, groundY - y);
+      const shadowAlpha = Math.max(0.12, 0.5 - hAbove / 320);
       ctx.fillStyle = `rgba(0, 0, 0, ${shadowAlpha.toFixed(3)})`;
       ctx.beginPath();
-      ctx.ellipse(x, groundY + 3, shadowRx, shadowRy, 0, 0, Math.PI * 2);
+      ctx.ellipse(
+        x,
+        groundY + 3,
+        radius * (1.05 + hAbove / 260),
+        radius * 0.36 * (1 + hAbove / 360),
+        0,
+        0,
+        Math.PI * 2
+      );
       ctx.fill();
-      ctx.restore();
 
       const customBall = assetsRef.current.ball;
       if (customBall) {
@@ -890,131 +887,92 @@ export default function StadiumCanvas({
         return;
       }
 
-      // Prosedürel gerçekçi maç topu (küresel gölge + dönen panel çizgileri)
       ctx.save();
       ctx.translate(x, y);
-
-      // Ana küre
-      const grad = ctx.createRadialGradient(
-        -radius * 0.34,
-        -radius * 0.36,
-        radius * 0.1,
-        0,
-        0,
-        radius
-      );
+      const grad = ctx.createRadialGradient(-radius * 0.34, -radius * 0.36, radius * 0.1, 0, 0, radius);
       grad.addColorStop(0, '#ffffff');
-      grad.addColorStop(0.58, '#e2e8f0');
-      grad.addColorStop(0.88, '#94a3b8');
-      grad.addColorStop(1, '#334155');
+      grad.addColorStop(0.6, '#e2e8f0');
+      grad.addColorStop(1, '#475569');
       ctx.fillStyle = grad;
       ctx.beginPath();
       ctx.arc(0, 0, radius, 0, Math.PI * 2);
       ctx.fill();
 
-      // Dönen modern panel desenleri
       ctx.beginPath();
       ctx.arc(0, 0, radius, 0, Math.PI * 2);
       ctx.clip();
-
       ctx.rotate(spinAngle);
       ctx.fillStyle = '#0f172a';
-      ctx.strokeStyle = 'rgba(51, 65, 85, 0.45)';
-      ctx.lineWidth = Math.max(0.8, radius * 0.06);
-
-      // Merkez beşgen
-      const drawPentagon = (px, py, pr) => {
+      const drawPent = (px, py, pr) => {
         ctx.beginPath();
         for (let i = 0; i < 5; i++) {
           const a = (i * Math.PI * 2) / 5 - Math.PI / 2;
-          const vx = px + Math.cos(a) * pr;
-          const vy = py + Math.sin(a) * pr;
-          if (i === 0) ctx.moveTo(vx, vy);
-          else ctx.lineTo(vx, vy);
+          if (i === 0) ctx.moveTo(px + Math.cos(a) * pr, py + Math.sin(a) * pr);
+          else ctx.lineTo(px + Math.cos(a) * pr, py + Math.sin(a) * pr);
         }
         ctx.closePath();
         ctx.fill();
       };
-
-      drawPentagon(0, 0, radius * 0.34);
+      drawPent(0, 0, radius * 0.35);
       for (let i = 0; i < 5; i++) {
         const a = (i * Math.PI * 2) / 5 - Math.PI / 2;
-        const px = Math.cos(a) * radius * 0.84;
-        const py = Math.sin(a) * radius * 0.84;
-        drawPentagon(px, py, radius * 0.28);
-        ctx.beginPath();
-        ctx.moveTo(Math.cos(a) * radius * 0.32, Math.sin(a) * radius * 0.32);
-        ctx.lineTo(px, py);
-        ctx.stroke();
+        drawPent(Math.cos(a) * radius * 0.85, Math.sin(a) * radius * 0.85, radius * 0.28);
       }
-
-      // Parlama vurgusu
-      ctx.rotate(-spinAngle);
-      const spec = ctx.createRadialGradient(
-        -radius * 0.32,
-        -radius * 0.34,
-        0,
-        -radius * 0.32,
-        -radius * 0.34,
-        radius * 0.55
-      );
-      spec.addColorStop(0, 'rgba(255, 255, 255, 0.55)');
-      spec.addColorStop(1, 'rgba(255, 255, 255, 0)');
-      ctx.fillStyle = spec;
-      ctx.beginPath();
-      ctx.arc(0, 0, radius, 0, Math.PI * 2);
-      ctx.fill();
-
       ctx.restore();
     };
 
     const renderFrame = (now) => {
-      const rawDt = Math.min(0.05, (now - prevTs) / 1000);
+      const dt = Math.min(0.05, (now - prevTs) / 1000);
       prevTs = now;
+      anim.time += dt;
 
       const state = stateRef.current;
+      const phase = state?.phase || 'IDLE';
 
-      // Yeni RESOLVING sonucu geldiyse şut animasyonunu başlat
+      // Yeni şut (RUNUP) başladıysa animasyonu kur
       if (
-        state?.phase === 'RESOLVING' &&
-        state?.lastResult?.resolvedAt &&
-        state.lastResult.resolvedAt !== anim.lastResolvedAt
+        (phase === 'RUNUP' || phase === 'RESOLVING') &&
+        state?.activeShot?.startedAt &&
+        state.activeShot.startedAt !== anim.lastShotStartedAt
       ) {
-        anim.lastResolvedAt = state.lastResult.resolvedAt;
-        anim.activeShot = {
-          result: state.lastResult,
-          elapsed: 0,
-          impactTime: 0.62,
-          impactTriggered: false,
+        anim.lastShotStartedAt = state.activeShot.startedAt;
+        anim.shot = {
+          data: state.activeShot,
+          elapsedSec: 0,
+          runupSec: (state.activeShot.runupMs || 760) / 1000,
+          flightSec: (state.activeShot.flightMs || 580) / 1000,
+          kicked: false,
+          impacted: false,
         };
-        if (typeof callbacksRef.current.onShotStart === 'function') {
-          callbacksRef.current.onShotStart(state.lastResult);
+        anim.diveStartSec = -1;
+      } else if (phase !== 'RUNUP' && phase !== 'RESOLVING') {
+        anim.shot = null;
+        anim.diveStartSec = -1;
+      }
+
+      // Canlı kaleci dalış yönü takibi
+      const targetDive =
+        phase === 'RESOLVING' && state?.lastResult?.keeperZone
+          ? state.lastResult.keeperZone
+          : diveRef.current || state?.keeperDiveZone || 5;
+
+      if (phase === 'RUNUP' || phase === 'RESOLVING') {
+        if (targetDive !== anim.diveZone && anim.diveStartSec < 0) {
+          anim.diveStartSec = anim.shot ? anim.shot.elapsedSec : 0;
         }
-      } else if (state?.phase !== 'RESOLVING') {
-        anim.activeShot = null;
+        anim.diveZone = targetDive;
+      } else {
+        anim.diveZone = 5;
       }
 
-      // Temas anında ~0.35 sn ağır çekim vurgu efekti
-      let timeScale = 1;
-      if (anim.activeShot) {
-        const dtImpact = anim.activeShot.elapsed - anim.activeShot.impactTime;
-        if (dtImpact >= -0.04 && dtImpact <= 0.31) {
-          timeScale = 0.42;
-        }
+      if (anim.shot) {
+        anim.shot.elapsedSec += dt;
       }
 
-      const dt = rawDt * timeScale;
-      anim.time += rawDt;
-
-      if (anim.activeShot) {
-        anim.activeShot.elapsed += dt;
-      }
-
-      // Kamera hafif yakınlaşma (push-in) ve sarsıntı sönümleme
-      const targetZoom = anim.activeShot ? 1.042 : 1.0;
-      anim.cameraZoom = lerp(anim.cameraZoom, targetZoom, Math.min(1, rawDt * 3.8));
-      anim.shakeIntensity *= Math.exp(-9.5 * rawDt);
-      if (anim.shakeIntensity < 0.15) anim.shakeIntensity = 0;
+      const targetZoom = anim.shot && anim.shot.kicked ? 1.035 : 1.0;
+      anim.zoom = lerp(anim.zoom, targetZoom, Math.min(1, dt * 4));
+      anim.shake *= Math.exp(-9.5 * dt);
+      if (anim.shake < 0.15) anim.shake = 0;
 
       updateNetPhysics(dt);
 
@@ -1026,19 +984,16 @@ export default function StadiumCanvas({
       ctx.scale(dpr, dpr);
       ctx.clearRect(0, 0, w, h);
 
-      // Kamera dönüşümü (push-in + screen shake)
-      const shakeX = anim.shakeIntensity ? (Math.random() - 0.5) * 2 * anim.shakeIntensity : 0;
-      const shakeY = anim.shakeIntensity ? (Math.random() - 0.5) * 2 * anim.shakeIntensity : 0;
-
-      ctx.translate(w * 0.5 + shakeX, h * 0.48 + shakeY);
-      ctx.scale(anim.cameraZoom, anim.cameraZoom);
+      const sx = anim.shake ? (Math.random() - 0.5) * 2 * anim.shake : 0;
+      const sy = anim.shake ? (Math.random() - 0.5) * 2 * anim.shake : 0;
+      ctx.translate(w * 0.5 + sx, h * 0.48 + sy);
+      ctx.scale(anim.zoom, anim.zoom);
       ctx.translate(-w * 0.5, -h * 0.48);
 
-      // Sahne geometrisi
-      const horizonY = h * 0.44;
-      const goalW = Math.min(w * 0.44, h * 0.78);
+      const horizonY = h * 0.43;
+      const goalW = Math.min(w * 0.52, h * 0.8);
       const goalH = goalW * 0.375;
-      const goalBottomY = horizonY + h * 0.105;
+      const goalBottomY = horizonY + h * 0.11;
       const goal = {
         left: (w - goalW) * 0.5,
         right: (w + goalW) * 0.5,
@@ -1047,123 +1002,120 @@ export default function StadiumCanvas({
         width: goalW,
         height: goalH,
       };
-      const spotY = h * 0.84;
+      const spotY = h * 0.8;
 
       if (!transparent) {
         drawNightStadium(w, h, horizonY, anim.time);
       }
 
-      drawPitchMarkings(w, h, goal, spotY, transparent);
-      drawGoalAndNet(w, goal, state, anim.activeShot);
-      drawGoalkeeper(goal, anim.time, anim.activeShot);
+      drawPitchLines(w, h, goal, spotY, transparent);
+      drawGoalAndGrid(goal, state, anim.shot);
 
-      // Top konumu ve fiziği
+      // Kaleci dalış ilerlemesi (tuşa basıldığında veya top çıkınca başlar)
+      let diveProgress = 0;
+      if (anim.shot) {
+        if (anim.diveStartSec >= 0) {
+          diveProgress = clamp01((anim.shot.elapsedSec - anim.diveStartSec) / 0.42);
+        } else if (anim.shot.elapsedSec >= anim.shot.runupSec) {
+          diveProgress = clamp01((anim.shot.elapsedSec - anim.shot.runupSec) / 0.42);
+        }
+      }
+      drawGoalkeeper(goal, anim.time, phase, anim.diveZone, diveProgress);
+
+      // Top fiziği
       let ballX = w * 0.5;
       let ballY = spotY - 12;
       let ballGroundY = spotY;
-      let ballR = Math.max(15, w * 0.0175);
+      let ballR = Math.max(14, w * 0.017);
       let ballSpin = 0;
 
-      if (anim.activeShot) {
-        const res = anim.activeShot.result;
-        const { nx, ny, col, row } = getZoneNormalized(res.shotZone);
+      if (anim.shot) {
+        const { runupSec, flightSec, data } = anim.shot;
+        const { nx, ny, col, row } = getZoneNormalized(data.shotZone);
         const targetX = lerp(goal.left, goal.right, nx);
         const targetY = lerp(goal.topY, goal.bottomY, ny);
-        const tRaw = anim.activeShot.elapsed / anim.activeShot.impactTime;
 
-        if (tRaw <= 1) {
-          const t = clamp01(tRaw);
-          const easeT = 1 - Math.pow(1 - t, 1.35);
-
-          // Üst köşeler falsolu yükselir; alt köşeler çime yakın sekerek gider
-          const curveDir = col === 0 ? -1 : col === 2 ? 1 : 0.25;
-          const curveAmp = row === 0 ? goalW * 0.075 : goalW * 0.03;
-          const lateralCurve = Math.sin(t * Math.PI) * curveAmp * curveDir;
-
-          ballX = lerp(w * 0.5, targetX, easeT) + lateralCurve;
-          ballGroundY = lerp(spotY, goal.bottomY, easeT);
-
-          if (row === 0) {
-            // Yüksek falsolu şut
-            const arcLift = Math.sin(t * Math.PI) * (goalH * 0.34);
-            ballY = lerp(spotY - 12, targetY, easeT) - arcLift;
-          } else {
-            // Alçak sert şut + çimde hafif sekme
-            const bounce = Math.abs(Math.sin(t * Math.PI * 2.1)) * (1 - t) * 18;
-            ballY = lerp(spotY - 12, targetY, easeT) - bounce;
+        if (anim.shot.elapsedSec >= runupSec) {
+          if (!anim.shot.kicked) {
+            anim.shot.kicked = true;
+            if (typeof callbacksRef.current.onShotKick === 'function') {
+              callbacksRef.current.onShotKick(data);
+            }
           }
 
-          ballR = lerp(Math.max(15, w * 0.0175), Math.max(8.5, w * 0.0095), easeT);
-          ballSpin = t * (curveDir >= 0 ? 11 : -11);
-        } else {
-          // Temas sonrası fizik
-          const afterT = anim.activeShot.elapsed - anim.activeShot.impactTime;
+          const flightElapsed = anim.shot.elapsedSec - runupSec;
+          const tRaw = flightElapsed / flightSec;
 
-          if (!anim.activeShot.impactTriggered) {
-            anim.activeShot.impactTriggered = true;
-            anim.shakeIntensity = res.outcome === 'GOAL' ? 6.5 : 8.2;
+          if (tRaw <= 1) {
+            const t = clamp01(tRaw);
+            const easeT = 1 - Math.pow(1 - t, 1.3);
+            const curveDir = col === 0 ? -1 : col === 2 ? 1 : 0.2;
+            const curveAmp = row === 0 ? goalW * 0.07 : goalW * 0.028;
 
-            if (res.outcome === 'GOAL') {
-              impulseNet(nx, ny, 28);
-              spawnParticles(targetX, targetY, 12, 'droplet');
+            ballX = lerp(w * 0.5, targetX, easeT) + Math.sin(t * Math.PI) * curveAmp * curveDir;
+            ballGroundY = lerp(spotY, goal.bottomY, easeT);
+            ballY =
+              row === 0
+                ? lerp(spotY - 12, targetY, easeT) - Math.sin(t * Math.PI) * (goalH * 0.3)
+                : lerp(spotY - 12, targetY, easeT) - Math.abs(Math.sin(t * Math.PI * 2)) * (1 - t) * 16;
+            ballR = lerp(Math.max(14, w * 0.017), Math.max(8.5, w * 0.0095), easeT);
+            ballSpin = t * (curveDir >= 0 ? 11 : -11);
+          } else {
+            const afterT = flightElapsed - flightSec;
+            const outcome =
+              state?.lastResult?.outcome ||
+              (anim.diveZone === data.shotZone ? 'SAVE' : 'GOAL');
+
+            if (!anim.shot.impacted) {
+              anim.shot.impacted = true;
+              anim.shake = outcome === 'GOAL' ? 6.5 : 8;
+              if (outcome === 'GOAL') {
+                impulseNet(nx, ny, 28);
+                spawnParticles(targetX, targetY, 12, 'droplet');
+              } else {
+                spawnParticles(targetX, targetY, 18, 'droplet');
+                spawnParticles(targetX, goal.bottomY, 10, 'turf');
+              }
+              if (typeof callbacksRef.current.onShotImpact === 'function') {
+                callbacksRef.current.onShotImpact({ outcome });
+              }
+            }
+
+            ballR = Math.max(8.5, w * 0.0095);
+            if (outcome === 'GOAL') {
+              const settle = easeOutCubic(afterT / 0.7);
+              const bounce = Math.abs(Math.sin(afterT * 7.5)) * Math.exp(-afterT * 3.8) * 16;
+              ballX = targetX + (col === 0 ? 6 : col === 2 ? -6 : 0) * settle;
+              ballGroundY = goal.bottomY - 6;
+              ballY = lerp(targetY, goal.bottomY - ballR - 4, settle) - bounce;
+              ballSpin = 11 + afterT * 3;
             } else {
-              spawnParticles(targetX, targetY, 18, 'droplet');
-              spawnParticles(targetX, goal.bottomY, 10, 'turf');
+              const deflectDir = col === 0 ? -1 : col === 2 ? 1 : 1;
+              ballX = targetX + deflectDir * 210 * afterT;
+              ballGroundY = lerp(goal.bottomY, spotY * 0.9, clamp01(afterT * 0.8));
+              let rawY = targetY - 135 * afterT + 0.5 * 520 * afterT * afterT;
+              if (rawY > ballGroundY - ballR) rawY = ballGroundY - ballR;
+              ballY = rawY;
+              ballSpin = deflectDir * (12 + afterT * 14);
             }
-
-            if (typeof callbacksRef.current.onShotImpact === 'function') {
-              callbacksRef.current.onShotImpact(res);
-            }
-          }
-
-          ballR = Math.max(8.5, w * 0.0095);
-
-          if (res.outcome === 'GOAL') {
-            // Ağlara takılıp yumuşakça zemine düşen top
-            const settle = easeOutCubic(afterT / 0.75);
-            const bounce = Math.abs(Math.sin(afterT * 7.5)) * Math.exp(-afterT * 3.8) * 18;
-            ballX = targetX + (col === 0 ? 6 : col === 2 ? -6 : 0) * settle;
-            ballGroundY = goal.bottomY - 6;
-            ballY = lerp(targetY, goal.bottomY - ballR - 4, settle) - bounce;
-            ballSpin = 11 + afterT * 3;
-          } else {
-            // Kurtarış veya %50 çelme sonrası yön değiştirip sekerek uzaklaşan top
-            const deflectDir =
-              col === 0 ? -1 : col === 2 ? 1 : Math.sin(res.resolvedAt) >= 0 ? 1 : -1;
-            const isParry = res.saveType === 'PARRY';
-            const vx = deflectDir * (isParry ? 280 : 170);
-            const vy = isParry ? -190 : -110;
-            const g = 520;
-
-            ballX = targetX + vx * afterT;
-            ballGroundY = lerp(goal.bottomY, spotY * 0.92, clamp01(afterT * 0.75));
-            let rawY = targetY + vy * afterT + 0.5 * g * afterT * afterT;
-            if (rawY > ballGroundY - ballR) {
-              const overshoot = rawY - (ballGroundY - ballR);
-              rawY = ballGroundY - ballR - Math.abs(Math.sin(overshoot * 0.05)) * 26 * Math.exp(-afterT * 1.8);
-            }
-            ballY = rawY;
-            ballR = lerp(Math.max(8.5, w * 0.0095), Math.max(12.5, w * 0.0135), clamp01(afterT * 0.8));
-            ballSpin = deflectDir * (12 + afterT * 16);
           }
         }
       }
 
       drawMatchBall(ballX, ballY, ballR, ballSpin, ballGroundY);
+      drawShooterBehind(w, h, spotY, state, anim.shot, anim.time);
 
-      // Parçacıklar (çim & su damlacıkları)
       for (let i = particles.length - 1; i >= 0; i--) {
         const p = particles[i];
-        p.life += rawDt;
+        p.life += dt;
         if (p.life >= p.maxLife) {
           particles.splice(i, 1);
           continue;
         }
-        p.vy += 420 * rawDt;
-        p.x += p.vx * rawDt;
-        p.y += p.vy * rawDt;
-        const alpha = 1 - p.life / p.maxLife;
-        ctx.globalAlpha = alpha;
+        p.vy += 420 * dt;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        ctx.globalAlpha = 1 - p.life / p.maxLife;
         ctx.fillStyle = p.color;
         ctx.beginPath();
         ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
@@ -1176,9 +1128,9 @@ export default function StadiumCanvas({
     };
 
     rafId = requestAnimationFrame(renderFrame);
-
     return () => {
       cancelAnimationFrame(rafId);
+      ro.disconnect();
       window.removeEventListener('resize', resize);
     };
   }, [transparent]);

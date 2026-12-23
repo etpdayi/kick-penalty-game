@@ -1,9 +1,10 @@
 export const PHASES = {
-  PICKING: 'PICKING',
-  WAITING_JOIN: 'WAITING_JOIN',
-  JOIN_POOL: 'JOIN_POOL',
+  IDLE: 'IDLE',
+  JOIN_QUEUE: 'JOIN_QUEUE',
   SHOOTER_TURN: 'SHOOTER_TURN',
+  RUNUP: 'RUNUP',
   RESOLVING: 'RESOLVING',
+  MATCH_OVER: 'MATCH_OVER',
 };
 
 export const ZONE_LABELS = {
@@ -15,19 +16,43 @@ export const ZONE_LABELS = {
   6: 'Alt Sağ',
 };
 
-const JOIN_POOL_DURATION_MS = 5000;
-const AUTO_NEXT_DELAY_MS = 4500;
+const PLAYER_COLORS = [
+  '#38bdf8', // sky
+  '#c084fc', // lavender
+  '#fb7185', // pink
+  '#4ade80', // green
+  '#fb923c', // orange
+  '#facc15', // gold
+  '#2dd4bf', // teal
+  '#818cf8', // indigo
+];
+
+const BOT_NAMES = [
+  'Striker9',
+  'pixelpanda',
+  'ElTigre',
+  'NoScopeNick',
+  'ayse_tr',
+  'bigtoe',
+  'Kanka42',
+  'GolMakinesi',
+  'Mert_10',
+  'VolkanFC',
+  'TopcuEge',
+  'ZeynepGS',
+];
+
 const CHAT_LOG_LIMIT = 25;
 
-function getColumn(zone) {
-  // 1-4 => 1 (Sol), 2-5 => 2 (Orta), 3-6 => 3 (Sağ)
-  return ((zone - 1) % 3) + 1;
-}
-
-function clamp(val, min, max, fallback) {
+function clampNum(val, min, max, fallback, decimals = 0) {
   const n = Number(val);
   if (!Number.isFinite(n)) return fallback;
-  return Math.max(min, Math.min(max, Math.round(n)));
+  const clamped = Math.max(min, Math.min(max, n));
+  if (decimals > 0) {
+    const f = Math.pow(10, decimals);
+    return Math.round(clamped * f) / f;
+  }
+  return Math.round(clamped);
 }
 
 function sanitizeText(str, maxLen = 140) {
@@ -42,47 +67,49 @@ export class PenaltyGameEngine {
     this.onStateChange = onStateChange;
 
     this.settings = {
-      joinMode: 'first', // 'first' | 'pool'
-      shotDurationSec: 10, // 5 - 30
-      cooldownRounds: 1, // 0 - 10
-      timeoutZone: 5, // 5 (Alt Orta) | 2 (Üst Orta)
-      saveRule: 'exact', // 'exact' | 'column_parry'
-      autoNextRound: true,
+      joinCommand: 'join',
+      joinDurationSec: 20, // 5 - 60
+      maxPlayers: 10, // 2 - 30
+      shotSpeed: 1.0, // 0.5 - 2.0
+      shotDurationSec: 10, // 4 - 30
+      botMode: false,
     };
 
-    this.phase = PHASES.PICKING;
-    this.roundNumber = 1;
+    this.phase = PHASES.IDLE;
+    this.matchNumber = 1;
 
-    // GİZLİ: Sunucu belleğinde kalır, RESOLVING anına kadar display'e ASLA gönderilmez!
-    this.keeperChoice = null;
+    // Sıra (Queue): [{ username, key, color, status: 'waiting'|'shooting'|'GOAL'|'SAVE'|'MISS', shotZone, keeperZone }]
+    this.queue = [];
+    this.currentIndex = -1;
 
-    this.currentShooter = null;
-    this.deadline = null; // Unix ms timestamp (JOIN_POOL veya SHOOTER_TURN)
-    this.joinPool = []; // [{ username, key }]
-    this.lastResult = null; // { shooter, shotZone, keeperZone, outcome: 'GOAL'|'SAVE', saveType: 'EXACT'|'PARRY'|null, timedOut, resolvedAt }
+    this.deadline = null; // Unix ms timestamp (JOIN_QUEUE veya SHOOTER_TURN)
+
+    // Aktif şut & canlı kaleci dalışı
+    this.activeShot = null; // { shooter, shooterColor, shotZone, startedAt, runupMs, flightMs, timedOut }
+    this.keeperDiveZone = 5; // Varsayılan ortada bekler; RUNUP/FLIGHT sırasında yayıncı ←↑→ / A W D ile günceller
+    this.keeperDiveLockedAt = null;
+
+    this.lastResult = null; // { shooter, shooterColor, shotZone, keeperZone, outcome: 'GOAL'|'SAVE'|'MISS', timedOut, resolvedAt, index }
 
     this.score = {
-      keeperSaves: 0,
       chatGoals: 0,
-      streak: 0,
-      streakHolder: null, // 'KEEPER' | 'CHAT' | null
-      bestKeeperStreak: 0,
-      bestChatStreak: 0,
+      keeperSaves: 0,
+      misses: 0,
     };
 
-    // Map<normalizedUsername, { username, goals, attempts, lastPlayedRound }>
+    // Tüm maçlar boyunca liderlik tablosu
     this.shooters = new Map();
-
-    // Son 25 mesaj
     this.chatLog = [];
-
-    this.tickerMessage = 'Kaleci köşesini seçiyor... Yeni penaltı başlıyor!';
+    this.tickerMessage = 'Başlamak için Kick kanalını bağla veya Test modunu aç!';
     this.lastWebhookAt = null;
 
     this.timers = {
-      joinPool: null,
+      joinQueue: null,
       shotTurn: null,
-      autoNext: null,
+      runupImpact: null,
+      nextShooter: null,
+      botJoin: null,
+      botShot: null,
     };
   }
 
@@ -101,69 +128,6 @@ export class PenaltyGameEngine {
     }
   }
 
-  getTopShooters(limit = 5) {
-    return Array.from(this.shooters.values())
-      .filter((s) => s.attempts > 0)
-      .sort((a, b) => {
-        if (b.goals !== a.goals) return b.goals - a.goals;
-        const rateA = a.goals / a.attempts;
-        const rateB = b.goals / b.attempts;
-        if (rateB !== rateA) return rateB - rateA;
-        return a.attempts - b.attempts;
-      })
-      .slice(0, limit)
-      .map((s) => ({
-        username: s.username,
-        goals: s.goals,
-        attempts: s.attempts,
-      }));
-  }
-
-  /**
-   * Yayın ekranına (display) giden güvenli durum.
-   * KRİTİK: keeperChoice yalnızca RESOLVING aşamasında paylaşılır!
-   */
-  getDisplayState() {
-    return {
-      phase: this.phase,
-      roundNumber: this.roundNumber,
-      currentShooter: this.currentShooter,
-      deadline: this.deadline,
-      serverNow: Date.now(),
-      joinPoolCount: this.joinPool.length,
-      joinPoolPreview: this.joinPool.slice(-6).map((p) => p.username),
-      // keeperChoice KESİNLİKLE RESOLVING dışında null döner
-      keeperChoice: this.phase === PHASES.RESOLVING ? this.keeperChoice : null,
-      lastResult: this.lastResult,
-      score: { ...this.score },
-      leaderboard: this.getTopShooters(5),
-      tickerMessage: this.tickerMessage,
-      publicSettings: {
-        joinMode: this.settings.joinMode,
-        shotDurationSec: this.settings.shotDurationSec,
-        cooldownRounds: this.settings.cooldownRounds,
-        timeoutZone: this.settings.timeoutZone,
-        saveRule: this.settings.saveRule,
-        autoNextRound: this.settings.autoNextRound,
-      },
-    };
-  }
-
-  /**
-   * Yalnızca PANEL_SECRET ile doğrulanmış yayıncı paneline giden durum.
-   */
-  getPanelState() {
-    return {
-      ...this.getDisplayState(),
-      // Panel kendi seçtiği köşeyi kilitli olarak bilir
-      keeperChoice: this.keeperChoice,
-      keeperLocked: this.keeperChoice !== null,
-      settings: { ...this.settings },
-      chatLog: [...this.chatLog],
-      lastWebhookAt: this.lastWebhookAt,
-    };
-  }
-
   recordWebhookActivity() {
     this.lastWebhookAt = new Date().toISOString();
   }
@@ -174,451 +138,500 @@ export class PenaltyGameEngine {
       timestamp: new Date().toISOString(),
       username: sanitizeText(username, 40),
       content: sanitizeText(content, 160),
-      source, // 'kick' | 'sim' | 'system'
-      status, // 'accepted' | 'ignored' | 'cooldown' | 'info'
+      source,
+      status,
       note: sanitizeText(note, 80),
     };
-
     this.chatLog.push(entry);
     if (this.chatLog.length > CHAT_LOG_LIMIT) {
       this.chatLog.splice(0, this.chatLog.length - CHAT_LOG_LIMIT);
     }
   }
 
-  /**
-   * Yayıncı (kaleci) 1-6 arası köşesini seçer ve kilitler.
-   */
-  setKeeperChoice(zoneInput) {
-    const zone = Number(zoneInput);
-    if (!Number.isInteger(zone) || zone < 1 || zone > 6) {
-      return { ok: false, error: 'Geçersiz kale bölgesi. 1 ile 6 arasında bir sayı seçin.' };
+  getTopShooters(limit = 5) {
+    return Array.from(this.shooters.values())
+      .filter((s) => s.attempts > 0)
+      .sort((a, b) => {
+        if (b.goals !== a.goals) return b.goals - a.goals;
+        return b.goals / b.attempts - a.goals / a.attempts;
+      })
+      .slice(0, limit)
+      .map((s) => ({
+        username: s.username,
+        goals: s.goals,
+        attempts: s.attempts,
+      }));
+  }
+
+  getCurrentShooterObj() {
+    if (this.currentIndex >= 0 && this.currentIndex < this.queue.length) {
+      return this.queue[this.currentIndex];
     }
+    return null;
+  }
 
-    if (this.phase !== PHASES.PICKING && this.phase !== PHASES.WAITING_JOIN) {
-      return {
-        ok: false,
-        error: 'Köşe yalnızca seçim (PICKING) veya katılım bekleme aşamasında belirlenebilir.',
-      };
-    }
-
-    this.keeperChoice = zone;
-
-    if (this.phase === PHASES.PICKING) {
-      this.phase = PHASES.WAITING_JOIN;
-      this.currentShooter = null;
-      this.joinPool = [];
-      this.deadline = null;
-      this.tickerMessage = 'Kaleci hazır! Penaltı atmak için chate "join" yaz!';
-    }
-
-    this.emitUpdate('keeper_locked');
-    return { ok: true };
+  getPublicState() {
+    const currentObj = this.getCurrentShooterObj();
+    return {
+      phase: this.phase,
+      matchNumber: this.matchNumber,
+      queue: this.queue.map((p) => ({ ...p })),
+      currentIndex: this.currentIndex,
+      currentShooter: currentObj ? currentObj.username : null,
+      currentShooterColor: currentObj ? currentObj.color : '#38bdf8',
+      shotNumber: this.currentIndex >= 0 ? this.currentIndex + 1 : 0,
+      totalShots: this.queue.length,
+      deadline: this.deadline,
+      serverNow: Date.now(),
+      activeShot: this.activeShot ? { ...this.activeShot } : null,
+      keeperDiveZone: this.keeperDiveZone,
+      lastResult: this.lastResult ? { ...this.lastResult } : null,
+      score: { ...this.score },
+      leaderboard: this.getTopShooters(5),
+      settings: { ...this.settings },
+      tickerMessage: this.tickerMessage,
+      chatLog: [...this.chatLog],
+      lastWebhookAt: this.lastWebhookAt,
+    };
   }
 
   /**
-   * Kick webhook veya panel simülatöründen gelen tüm chat mesajlarını işler.
+   * Yeni bir penaltı maçı başlatır (JOIN_QUEUE aşamasına geçer).
+   */
+  startMatch() {
+    this.clearTimers();
+    this.phase = PHASES.JOIN_QUEUE;
+    this.queue = [];
+    this.currentIndex = -1;
+    this.activeShot = null;
+    this.lastResult = null;
+    this.keeperDiveZone = 5;
+    this.keeperDiveLockedAt = null;
+    this.score = { chatGoals: 0, keeperSaves: 0, misses: 0 };
+
+    const joinMs = this.settings.joinDurationSec * 1000;
+    this.deadline = Date.now() + joinMs;
+    this.tickerMessage = `Oynamak için chate "${this.settings.joinCommand}" yaz!`;
+
+    this.timers.joinQueue = setTimeout(() => {
+      this.beginShootout();
+    }, joinMs);
+
+    if (this.settings.botMode) {
+      this.scheduleBotJoins();
+    }
+
+    this.emitUpdate('match_started');
+    return { ok: true };
+  }
+
+  scheduleBotJoins() {
+    const targetBots = Math.min(
+      this.settings.maxPlayers,
+      Math.max(4, Math.min(7, this.settings.maxPlayers))
+    );
+    const shuffled = [...BOT_NAMES].sort(() => Math.random() - 0.5).slice(0, targetBots);
+    let idx = 0;
+
+    const addNextBot = () => {
+      if (this.phase !== PHASES.JOIN_QUEUE || !this.settings.botMode) return;
+      if (idx >= shuffled.length || this.queue.length >= this.settings.maxPlayers) return;
+
+      const botName = shuffled[idx++];
+      this.handleChatMessage({
+        username: botName,
+        content: this.settings.joinCommand,
+        source: 'bot',
+      });
+
+      if (idx < shuffled.length && this.phase === PHASES.JOIN_QUEUE) {
+        this.timers.botJoin = setTimeout(addNextBot, 750 + Math.random() * 1100);
+      }
+    };
+
+    this.timers.botJoin = setTimeout(addNextBot, 600);
+  }
+
+  /**
+   * Katılım süresini erken bitirip penaltı atışlarını hemen başlatır (Boşluk tuşu).
+   */
+  skipJoinWait() {
+    if (this.phase !== PHASES.JOIN_QUEUE) {
+      return { ok: false, error: 'Şu an katılım bekleme aşamasında değil.' };
+    }
+    if (this.queue.length === 0) {
+      if (this.settings.botMode) {
+        // Test modundaysa hızlıca 5 bot ekle ve başla
+        const bots = [...BOT_NAMES].sort(() => Math.random() - 0.5).slice(0, Math.min(5, this.settings.maxPlayers));
+        for (const name of bots) {
+          this.addPlayerToQueue(name);
+        }
+      } else {
+        return { ok: false, error: 'Sırada henüz kimse yok! Önce chatten birinin join yazmasını bekleyin.' };
+      }
+    }
+    this.beginShootout();
+    return { ok: true };
+  }
+
+  addPlayerToQueue(username) {
+    const clean = sanitizeText(username, 32);
+    const key = clean.toLowerCase();
+    if (!clean) return false;
+    if (this.queue.length >= this.settings.maxPlayers) return false;
+    if (this.queue.some((p) => p.key === key)) return false;
+
+    const color = PLAYER_COLORS[this.queue.length % PLAYER_COLORS.length];
+    this.queue.push({
+      username: clean,
+      key,
+      color,
+      status: 'waiting',
+      shotZone: null,
+      keeperZone: null,
+    });
+    return true;
+  }
+
+  beginShootout() {
+    this.clearTimers();
+    if (this.queue.length === 0) {
+      this.phase = PHASES.IDLE;
+      this.deadline = null;
+      this.tickerMessage = 'Kimse katılmadı. Tekrar başlatmak için Başlat butonuna basın.';
+      this.emitUpdate('queue_empty');
+      return;
+    }
+
+    this.currentIndex = 0;
+    this.startCurrentShooterTurn();
+  }
+
+  startCurrentShooterTurn() {
+    this.clearTimers();
+
+    if (this.currentIndex >= this.queue.length) {
+      this.finishMatch();
+      return;
+    }
+
+    const shooterObj = this.queue[this.currentIndex];
+    shooterObj.status = 'shooting';
+
+    this.phase = PHASES.SHOOTER_TURN;
+    this.activeShot = null;
+    this.lastResult = null;
+    this.keeperDiveZone = 5;
+    this.keeperDiveLockedAt = null;
+
+    const shotMs = this.settings.shotDurationSec * 1000;
+    this.deadline = Date.now() + shotMs;
+    this.tickerMessage = `Topun başında: ${shooterObj.username} — Chate 1–6 yaz!`;
+
+    this.timers.shotTurn = setTimeout(() => {
+      // Süre dolarsa şutör otomatik 5 (veya rastgele değil, adil olarak kaçan/ortaya şut: Fun on Stream gibi süre bitince rastgele veya 5)
+      this.launchShot(5, true);
+    }, shotMs);
+
+    if (this.settings.botMode && BOT_NAMES.includes(shooterObj.username)) {
+      const botDelay = 1300 + Math.random() * 1900;
+      this.timers.botShot = setTimeout(() => {
+        if (this.phase === PHASES.SHOOTER_TURN) {
+          const randomZone = Math.floor(Math.random() * 6) + 1;
+          this.handleChatMessage({
+            username: shooterObj.username,
+            content: String(randomZone),
+            source: 'bot',
+          });
+        }
+      }, botDelay);
+    }
+
+    this.emitUpdate('shooter_turn');
+  }
+
+  /**
+   * Şutör köşesini seçtiğinde koşu (Koşu…) ve top uçuşunu başlatır.
+   * Yayıncı bu sırada canlı olarak ← ↑ → / A W D tuşlarıyla dalış yapar!
+   */
+  launchShot(shotZone, timedOut = false) {
+    if (this.phase !== PHASES.SHOOTER_TURN) return;
+    this.clearTimers();
+
+    const shooterObj = this.getCurrentShooterObj();
+    if (!shooterObj) return;
+
+    const speed = clampNum(this.settings.shotSpeed, 0.5, 2.0, 1.0, 1);
+    // Hız çarpanına göre gerçekçi koşu + uçuş süresi (1.0x => 780ms koşu + 580ms uçuş)
+    const runupMs = Math.round(760 / Math.pow(speed, 0.55));
+    const flightMs = Math.round(580 / speed);
+
+    this.phase = PHASES.RUNUP;
+    this.deadline = null;
+    this.keeperDiveZone = 5; // Şut başlarken kaleci ortada; yayıncı şimdi uçacak!
+    this.keeperDiveLockedAt = null;
+
+    this.activeShot = {
+      shooter: shooterObj.username,
+      shooterColor: shooterObj.color,
+      shotZone,
+      startedAt: Date.now(),
+      runupMs,
+      flightMs,
+      timedOut,
+    };
+
+    this.tickerMessage = `${shooterObj.username} koşuyor! Yayıncı ← ↑ → veya A W D ile uç!`;
+    this.emitUpdate('runup_started');
+
+    // Top kaleye ulaştığı anda yayıncının yaptığı dalışa göre sonucu belirle
+    this.timers.runupImpact = setTimeout(() => {
+      this.resolveActiveShot();
+    }, runupMs + flightMs);
+  }
+
+  /**
+   * Yayıncının canlı kaleci dalış yönünü günceller (← ↑ → / A W D veya 1–6).
+   */
+  setLiveKeeperDive(zoneInput) {
+    const zone = Number(zoneInput);
+    if (!Number.isInteger(zone) || zone < 1 || zone > 6) {
+      return { ok: false, error: 'Geçersiz kaleci bölgesi (1–6).' };
+    }
+
+    if (this.phase !== PHASES.RUNUP && this.phase !== PHASES.SHOOTER_TURN) {
+      return { ok: false, error: 'Dalış yalnızca şut aşamasında yapılabilir.' };
+    }
+
+    this.keeperDiveZone = zone;
+    this.keeperDiveLockedAt = Date.now();
+    this.emitUpdate('keeper_dive');
+    return { ok: true, zone };
+  }
+
+  resolveActiveShot() {
+    if (this.phase !== PHASES.RUNUP || !this.activeShot) return;
+    this.clearTimers();
+
+    const shooterObj = this.getCurrentShooterObj();
+    const shotZone = this.activeShot.shotZone;
+    const keeperZone = this.keeperDiveZone || 5;
+    const timedOut = this.activeShot.timedOut;
+
+    const isSave = shotZone === keeperZone;
+    const outcome = isSave ? 'SAVE' : 'GOAL';
+
+    if (isSave) {
+      this.score.keeperSaves += 1;
+    } else {
+      this.score.chatGoals += 1;
+    }
+
+    if (shooterObj) {
+      shooterObj.status = outcome;
+      shooterObj.shotZone = shotZone;
+      shooterObj.keeperZone = keeperZone;
+
+      const prev = this.shooters.get(shooterObj.key) || {
+        username: shooterObj.username,
+        goals: 0,
+        attempts: 0,
+      };
+      prev.username = shooterObj.username;
+      prev.attempts += 1;
+      if (!isSave) prev.goals += 1;
+      this.shooters.set(shooterObj.key, prev);
+    }
+
+    this.phase = PHASES.RESOLVING;
+    this.lastResult = {
+      index: this.currentIndex,
+      shooter: this.activeShot.shooter,
+      shooterColor: this.activeShot.shooterColor,
+      shotZone,
+      keeperZone,
+      outcome,
+      timedOut,
+      resolvedAt: Date.now(),
+    };
+
+    const zoneText = `${shotZone} (${ZONE_LABELS[shotZone]})`;
+    this.tickerMessage = isSave
+      ? `KURTARIŞ! Kaleci ${this.activeShot.shooter}'ın şutunu (${zoneText}) çıkardı!`
+      : `GOL! ${this.activeShot.shooter} topu ${zoneText} köşesinden ağlara gönderdi!`;
+
+    this.emitUpdate('resolved');
+
+    // 2.6 saniye sonra sıradaki şutöre geç (akıcı Fun on Stream temposu)
+    this.timers.nextShooter = setTimeout(() => {
+      this.currentIndex += 1;
+      this.startCurrentShooterTurn();
+    }, 2600);
+  }
+
+  finishMatch() {
+    this.clearTimers();
+    this.phase = PHASES.MATCH_OVER;
+    this.deadline = null;
+    this.activeShot = null;
+
+    if (this.score.chatGoals > this.score.keeperSaves) {
+      this.tickerMessage = `Maç bitti — Chat kazandı! (${this.score.chatGoals} : ${this.score.keeperSaves})`;
+    } else if (this.score.keeperSaves > this.score.chatGoals) {
+      this.tickerMessage = `Maç bitti — Kaleci kazandı! (${this.score.chatGoals} : ${this.score.keeperSaves})`;
+    } else {
+      this.tickerMessage = `Maç bitti — Berabere! (${this.score.chatGoals} : ${this.score.keeperSaves})`;
+    }
+
+    this.matchNumber += 1;
+    this.emitUpdate('match_over');
+  }
+
+  /**
+   * Kick canlı chat, webhook veya bot simülatöründen gelen mesajları işler.
    */
   handleChatMessage({ username, content, source = 'kick' }) {
-    const cleanUser = sanitizeText(username, 40);
+    const cleanUser = sanitizeText(username, 36);
     const cleanContent = sanitizeText(content, 160);
+    if (!cleanUser || !cleanContent) return { handled: false };
 
-    if (!cleanUser || !cleanContent) {
-      return { handled: false };
-    }
-
-    const userKey = cleanUser.toLowerCase();
     const lowered = cleanContent.toLowerCase();
+    const joinCmd = (this.settings.joinCommand || 'join').trim().toLowerCase();
 
-    // 1) PICKING aşamasında join yok sayılır
-    if (this.phase === PHASES.PICKING) {
-      this.appendChatLog({
-        username: cleanUser,
-        content: cleanContent,
-        source,
-        status: 'ignored',
-        note: 'Kaleci henüz köşesini seçmedi',
-      });
-      this.emitUpdate('chat');
-      return { handled: false };
-    }
+    // 1) JOIN_QUEUE aşamasında katılma komutu
+    if (this.phase === PHASES.JOIN_QUEUE) {
+      const bare = lowered.replace(/^[!/]+/, '');
+      const isJoin = lowered === joinCmd || bare === joinCmd;
 
-    // 2) WAITING_JOIN veya JOIN_POOL aşamasında join komutları
-    if (this.phase === PHASES.WAITING_JOIN || this.phase === PHASES.JOIN_POOL) {
-      const isJoinCommand =
-        lowered === 'join' || lowered === '!join' || lowered === '/join';
+      if (!isJoin) {
+        this.appendChatLog({ username: cleanUser, content: cleanContent, source, status: 'ignored' });
+        this.emitUpdate('chat');
+        return { handled: false };
+      }
 
-      if (!isJoinCommand) {
+      const added = this.addPlayerToQueue(cleanUser);
+      if (!added) {
         this.appendChatLog({
           username: cleanUser,
           content: cleanContent,
           source,
           status: 'ignored',
+          note: this.queue.length >= this.settings.maxPlayers ? 'Sıra dolu' : 'Zaten sırada',
         });
         this.emitUpdate('chat');
         return { handled: false };
       }
 
-      // Cooldown kontrolü
-      const record = this.shooters.get(userKey);
-      if (
-        record &&
-        this.settings.cooldownRounds > 0 &&
-        this.roundNumber - record.lastPlayedRound <= this.settings.cooldownRounds
-      ) {
-        const remaining =
-          this.settings.cooldownRounds - (this.roundNumber - record.lastPlayedRound) + 1;
-        this.appendChatLog({
-          username: cleanUser,
-          content: cleanContent,
-          source,
-          status: 'cooldown',
-          note: `Bekleme süresi (${remaining} tur kaldı)`,
-        });
-        this.emitUpdate('chat');
-        return { handled: false };
-      }
-
-      if (this.settings.joinMode === 'first') {
-        this.appendChatLog({
-          username: cleanUser,
-          content: cleanContent,
-          source,
-          status: 'accepted',
-          note: 'Şutör seçildi!',
-        });
-        this.startShooterTurn(cleanUser);
-        return { handled: true };
-      }
-
-      // 5 sn rastgele havuz modu (JOIN_POOL)
-      const alreadyInPool = this.joinPool.some((p) => p.key === userKey);
-      if (alreadyInPool) {
-        this.appendChatLog({
-          username: cleanUser,
-          content: cleanContent,
-          source,
-          status: 'ignored',
-          note: 'Zaten havuzda',
-        });
-        this.emitUpdate('chat');
-        return { handled: false };
-      }
-
-      this.joinPool.push({ username: cleanUser, key: userKey });
       this.appendChatLog({
         username: cleanUser,
         content: cleanContent,
         source,
         status: 'accepted',
-        note: `Havuza katıldı (#${this.joinPool.length})`,
+        note: `Sıraya girdi (#${this.queue.length})`,
       });
 
-      if (this.phase === PHASES.WAITING_JOIN) {
-        this.phase = PHASES.JOIN_POOL;
-        this.deadline = Date.now() + JOIN_POOL_DURATION_MS;
-        this.tickerMessage = `Katılım havuzu açıldı! 5 sn içinde chate "join" yaz!`;
-
-        this.clearTimers();
-        this.timers.joinPool = setTimeout(() => {
-          this.finalizeJoinPool();
-        }, JOIN_POOL_DURATION_MS);
+      if (this.queue.length >= this.settings.maxPlayers) {
+        this.beginShootout();
+      } else {
+        this.emitUpdate('player_joined');
       }
-
-      this.emitUpdate('join_pool');
       return { handled: true };
     }
 
-    // 3) SHOOTER_TURN aşamasında yalnızca seçili şutörün 1-6 mesajı
+    // 2) SHOOTER_TURN aşamasında yalnızca aktif şutörün 1-6 seçimi
     if (this.phase === PHASES.SHOOTER_TURN) {
-      if (!this.currentShooter || userKey !== this.currentShooter.toLowerCase()) {
+      const current = this.getCurrentShooterObj();
+      if (!current || cleanUser.toLowerCase() !== current.key) {
         this.appendChatLog({
           username: cleanUser,
           content: cleanContent,
           source,
           status: 'ignored',
-          note: 'Sıra başka şutörde',
+          note: 'Sıra başka atıcıda',
         });
         this.emitUpdate('chat');
         return { handled: false };
       }
 
-      // Baştaki ! ve boşlukları temizleyip tam 1-6 kontrolü yap
-      const normalizedShot = cleanContent.replace(/^[!\s]+/, '').trim();
-      const match = /^([1-6])$/.exec(normalizedShot);
-
+      const normalized = cleanContent.replace(/^[!\s]+/, '').trim();
+      const match = /^([1-6])$/.exec(normalized);
       if (!match) {
         this.appendChatLog({
           username: cleanUser,
           content: cleanContent,
           source,
           status: 'ignored',
-          note: 'Geçerli köşe (1-6) bekleniyor',
+          note: '1–6 arası köşe yazmalı',
         });
         this.emitUpdate('chat');
         return { handled: false };
       }
 
-      const shotZone = Number(match[1]);
+      const zone = Number(match[1]);
       this.appendChatLog({
         username: cleanUser,
         content: cleanContent,
         source,
         status: 'accepted',
-        note: `Şut: ${shotZone} (${ZONE_LABELS[shotZone]})`,
+        note: `Şut: ${zone} (${ZONE_LABELS[zone]})`,
       });
-
-      this.resolveShot(shotZone, false);
+      this.launchShot(zone, false);
       return { handled: true };
     }
 
-    // RESOLVING aşamasında mesajı sadece logla
-    this.appendChatLog({
-      username: cleanUser,
-      content: cleanContent,
-      source,
-      status: 'ignored',
-    });
+    this.appendChatLog({ username: cleanUser, content: cleanContent, source, status: 'ignored' });
     this.emitUpdate('chat');
     return { handled: false };
   }
 
-  finalizeJoinPool() {
-    this.timers.joinPool = null;
-    if (this.phase !== PHASES.JOIN_POOL) return;
-
-    if (this.joinPool.length === 0) {
-      this.phase = PHASES.WAITING_JOIN;
-      this.deadline = null;
-      this.tickerMessage = 'Katılım olmadı. Chate "join" yazarak penaltı kullan!';
-      this.emitUpdate('pool_empty');
-      return;
-    }
-
-    const winner = this.joinPool[Math.floor(Math.random() * this.joinPool.length)];
-    this.startShooterTurn(winner.username);
-  }
-
-  startShooterTurn(shooterUsername) {
-    this.clearTimers();
-    this.phase = PHASES.SHOOTER_TURN;
-    this.currentShooter = shooterUsername;
-    this.joinPool = [];
-
-    const durationMs = this.settings.shotDurationSec * 1000;
-    this.deadline = Date.now() + durationMs;
-    this.tickerMessage = `${shooterUsername} topun başında! 1–6 arası köşeni yaz!`;
-
-    this.timers.shotTurn = setTimeout(() => {
-      this.resolveShot(this.settings.timeoutZone, true);
-    }, durationMs);
-
-    this.emitUpdate('shooter_turn');
-  }
-
-  /**
-   * Süreyi manuel bitirir (SHOOTER_TURN -> varsayılan bölge, JOIN_POOL -> havuzu hemen seç).
-   */
-  forceFinishTimer() {
-    if (this.phase === PHASES.JOIN_POOL) {
-      this.clearTimers();
-      this.finalizeJoinPool();
-      return { ok: true };
-    }
-    if (this.phase === PHASES.SHOOTER_TURN) {
-      this.clearTimers();
-      this.resolveShot(this.settings.timeoutZone, true);
-      return { ok: true };
-    }
-    return { ok: false, error: 'Aktif bir geri sayım yok.' };
-  }
-
-  /**
-   * Şutu sonuçlandırır, kurtarış kurallarını uygular ve RESOLVING aşamasına geçer.
-   */
-  resolveShot(shotZone, timedOut = false) {
-    if (this.phase !== PHASES.SHOOTER_TURN) return;
-    this.clearTimers();
-
-    const keeperZone = this.keeperChoice ?? 5;
-    const shooter = this.currentShooter || 'İzleyici';
-    const userKey = shooter.toLowerCase();
-
-    let isSave = false;
-    let saveType = null;
-
-    if (shotZone === keeperZone) {
-      isSave = true;
-      saveType = 'EXACT';
-    } else if (
-      this.settings.saveRule === 'column_parry' &&
-      getColumn(shotZone) === getColumn(keeperZone)
-    ) {
-      // Aynı sütunda yüksekliği kaçırsa %50 ihtimalle eldivenden çelme
-      if (Math.random() < 0.5) {
-        isSave = true;
-        saveType = 'PARRY';
-      }
-    }
-
-    const outcome = isSave ? 'SAVE' : 'GOAL';
-
-    // Skor & seri güncelleme
-    if (isSave) {
-      this.score.keeperSaves += 1;
-      if (this.score.streakHolder === 'KEEPER') {
-        this.score.streak += 1;
-      } else {
-        this.score.streakHolder = 'KEEPER';
-        this.score.streak = 1;
-      }
-      if (this.score.streak > this.score.bestKeeperStreak) {
-        this.score.bestKeeperStreak = this.score.streak;
-      }
-    } else {
-      this.score.chatGoals += 1;
-      if (this.score.streakHolder === 'CHAT') {
-        this.score.streak += 1;
-      } else {
-        this.score.streakHolder = 'CHAT';
-        this.score.streak = 1;
-      }
-      if (this.score.streak > this.score.bestChatStreak) {
-        this.score.bestChatStreak = this.score.streak;
-      }
-    }
-
-    // Şutör istatistikleri ve cooldown kaydı
-    const prev = this.shooters.get(userKey) || {
-      username: shooter,
-      goals: 0,
-      attempts: 0,
-      lastPlayedRound: -999,
-    };
-    prev.username = shooter;
-    prev.attempts += 1;
-    if (!isSave) {
-      prev.goals += 1;
-    }
-    prev.lastPlayedRound = this.roundNumber;
-    this.shooters.set(userKey, prev);
-
-    this.phase = PHASES.RESOLVING;
-    this.deadline = null;
-    this.lastResult = {
-      roundNumber: this.roundNumber,
-      shooter,
-      shotZone,
-      keeperZone,
-      outcome,
-      saveType,
-      timedOut,
-      resolvedAt: Date.now(),
-    };
-
-    const zoneText = `${shotZone} (${ZONE_LABELS[shotZone]})`;
-    const timeoutPrefix = timedOut ? 'Süre doldu! ' : '';
-    if (isSave) {
-      this.tickerMessage =
-        saveType === 'PARRY'
-          ? `${timeoutPrefix}İNANILMAZ ÇELME! Kaleci ${shooter}'ın şutunu (${zoneText}) eldiven ucuyla çıkardı!`
-          : `${timeoutPrefix}KURTARIŞ! Kaleci ${shooter}'ın köşesini (${zoneText}) okudu!`;
-    } else {
-      this.tickerMessage = `${timeoutPrefix}GOOOL! ${shooter} topu ${zoneText} köşesinden ağlara gönderdi!`;
-    }
-
-    this.emitUpdate('resolved');
-
-    if (this.settings.autoNextRound) {
-      this.timers.autoNext = setTimeout(() => {
-        this.startNextRound();
-      }, AUTO_NEXT_DELAY_MS);
-    }
-  }
-
-  /**
-   * Yeni penaltı turuna geçer (PICKING).
-   */
-  startNextRound() {
-    this.clearTimers();
-    this.roundNumber += 1;
-    this.phase = PHASES.PICKING;
-    this.keeperChoice = null;
-    this.currentShooter = null;
-    this.deadline = null;
-    this.joinPool = [];
-    this.tickerMessage = `Tur #${this.roundNumber} — Kaleci köşesini seçiyor...`;
-    this.emitUpdate('next_round');
-    return { ok: true };
-  }
-
-  /**
-   * Oyun ayarlarını günceller.
-   */
   updateSettings(patch = {}) {
-    if (patch.joinMode === 'first' || patch.joinMode === 'pool') {
-      this.settings.joinMode = patch.joinMode;
+    if (typeof patch.joinCommand === 'string') {
+      const cmd = sanitizeText(patch.joinCommand, 20).replace(/\s+/g, '');
+      if (cmd) this.settings.joinCommand = cmd.toLowerCase();
+    }
+    if (patch.joinDurationSec !== undefined) {
+      this.settings.joinDurationSec = clampNum(patch.joinDurationSec, 5, 60, 20);
+    }
+    if (patch.maxPlayers !== undefined) {
+      this.settings.maxPlayers = clampNum(patch.maxPlayers, 2, 30, 10);
+    }
+    if (patch.shotSpeed !== undefined) {
+      this.settings.shotSpeed = clampNum(patch.shotSpeed, 0.5, 2.0, 1.0, 1);
     }
     if (patch.shotDurationSec !== undefined) {
-      this.settings.shotDurationSec = clamp(patch.shotDurationSec, 5, 30, 10);
+      this.settings.shotDurationSec = clampNum(patch.shotDurationSec, 4, 30, 10);
     }
-    if (patch.cooldownRounds !== undefined) {
-      this.settings.cooldownRounds = clamp(patch.cooldownRounds, 0, 10, 1);
-    }
-    if (patch.timeoutZone === 2 || patch.timeoutZone === 5) {
-      this.settings.timeoutZone = Number(patch.timeoutZone);
-    }
-    if (patch.saveRule === 'exact' || patch.saveRule === 'column_parry') {
-      this.settings.saveRule = patch.saveRule;
-    }
-    if (typeof patch.autoNextRound === 'boolean') {
-      this.settings.autoNextRound = patch.autoNextRound;
+    if (typeof patch.botMode === 'boolean') {
+      this.settings.botMode = patch.botMode;
     }
 
     this.emitUpdate('settings_updated');
     return { ok: true, settings: { ...this.settings } };
   }
 
-  /**
-   * Skorları ve liderlik tablosunu sıfırlar, yeni tura başlar.
-   */
-  resetScores() {
+  resetMatch() {
     this.clearTimers();
-    this.score = {
-      keeperSaves: 0,
-      chatGoals: 0,
-      streak: 0,
-      streakHolder: null,
-      bestKeeperStreak: 0,
-      bestChatStreak: 0,
-    };
-    this.shooters.clear();
-    this.lastResult = null;
-    this.roundNumber = 1;
-    this.phase = PHASES.PICKING;
-    this.keeperChoice = null;
-    this.currentShooter = null;
+    this.phase = PHASES.IDLE;
+    this.queue = [];
+    this.currentIndex = -1;
     this.deadline = null;
-    this.joinPool = [];
-    this.tickerMessage = 'Skorlar sıfırlandı. Kaleci köşesini seçiyor...';
+    this.activeShot = null;
+    this.lastResult = null;
+    this.keeperDiveZone = 5;
+    this.score = { chatGoals: 0, keeperSaves: 0, misses: 0 };
+    this.tickerMessage = 'Oyun sıfırlandı. Başlat butonuna basarak yeni maç başlat!';
     this.emitUpdate('reset');
     return { ok: true };
   }
 
-  /**
-   * Skor ve şutör verilerini JSON dışa aktarım formatında döndürür.
-   */
   exportScoresJson() {
     return {
       exportedAt: new Date().toISOString(),
-      roundNumber: this.roundNumber,
+      matchNumber: this.matchNumber,
       score: { ...this.score },
       settings: { ...this.settings },
-      shooters: Array.from(this.shooters.values()).map((s) => ({
-        username: s.username,
-        goals: s.goals,
-        attempts: s.attempts,
-        accuracy: s.attempts > 0 ? Number(((s.goals / s.attempts) * 100).toFixed(1)) : 0,
-      })),
+      queue: this.queue,
+      shooters: Array.from(this.shooters.values()),
     };
   }
 }
