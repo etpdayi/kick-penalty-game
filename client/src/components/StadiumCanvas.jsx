@@ -57,7 +57,8 @@ function mulberry32(seed) {
   };
 }
 function hexToRgb(hex) {
-  let h = String(hex || '#888888').replace('#', '');
+  let h = typeof hex === 'string' ? hex.replace('#', '').trim() : '';
+  if (!/^[0-9a-f]{3}([0-9a-f]{3})?$/i.test(h)) h = '888888';
   if (h.length === 3) h = h.split('').map((c) => c + c).join('');
   const n = parseInt(h, 16);
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
@@ -616,13 +617,16 @@ function drawFigure(ctx, J, kit, view) {
     const knee = J['knee' + side];
     const ankle = J['ankle' + side];
     capsule(ctx, midPt(hip, knee, 0.3), knee, 0.074 * U, 0.056 * U, skinC);
-    capsule(ctx, midPt(knee, ankle, 0.12), ankle, 0.058 * U, 0.04 * U, sockC);
-    // Çorap üst bandı
-    const band = midPt(knee, ankle, 0.14);
-    ctx.fillStyle = kit.accent;
-    ctx.beginPath();
-    ctx.arc(band.x, band.y, 0.05 * U, 0, Math.PI * 2);
-    ctx.fill();
+    capsule(ctx, midPt(knee, ankle, 0.14), ankle, 0.058 * U, 0.04 * U, sockC);
+    // Gerçekçi düz çorap üst şeridi (yuvarlak nokta değil)
+    capsule(
+      ctx,
+      midPt(knee, ankle, 0.13),
+      midPt(knee, ankle, 0.19),
+      0.06 * U,
+      0.058 * U,
+      shades(kit.accent, 0.18, 0.45)
+    );
     drawBoot(ctx, knee, ankle, U, kit.accent);
   }
 
@@ -805,7 +809,7 @@ function shooterKitFor(name, color) {
     shorts: '#f1f5f9',
     socks: color && /^#[0-9a-f]{6}$/i.test(color) ? color : '#38bdf8',
     skin: SKIN_TONES[hsh % SKIN_TONES.length],
-    hair: HAIR_TONES[(hsh >> 3) % HAIR_TONES.length],
+    hair: HAIR_TONES[(hsh >>> 3) % HAIR_TONES.length],
     number: (hsh % 22) + 2,
     numberColor: '#ffffff',
     longSleeve: false,
@@ -1147,14 +1151,14 @@ function drawZoneTelemetry(ctx, L, state) {
         ? 'rgba(16, 185, 129, 0.85)'
         : 'rgba(56, 189, 248, 0.85)'
       : isDimmed
-        ? 'rgba(7, 15, 30, 0.3)'
-        : 'rgba(7, 15, 30, 0.58)';
+        ? 'rgba(7, 15, 30, 0.45)'
+        : 'rgba(7, 15, 30, 0.65)';
     ctx.strokeStyle = hit
       ? '#ffffff'
       : isDimmed
-        ? 'rgba(148, 197, 255, 0.14)'
-        : 'rgba(251, 191, 36, 0.55)';
-    ctx.lineWidth = 1.3;
+        ? 'rgba(251, 191, 36, 0.34)'
+        : 'rgba(251, 191, 36, 0.72)';
+    ctx.lineWidth = 1.4;
     ctx.beginPath();
     ctx.arc(midX, midY, badgeR, 0, Math.PI * 2);
     ctx.fill();
@@ -1163,7 +1167,7 @@ function drawZoneTelemetry(ctx, L, state) {
     ctx.font = `800 ${Math.round(badgeR * 1.25)}px "Barlow Condensed", sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillStyle = hit ? '#ffffff' : isDimmed ? 'rgba(226, 232, 240, 0.32)' : '#fbbf24';
+    ctx.fillStyle = hit ? '#ffffff' : isDimmed ? 'rgba(251, 191, 36, 0.62)' : '#fbbf24';
     ctx.fillText(String(z), midX, midY + 1);
   }
   ctx.restore();
@@ -1361,7 +1365,7 @@ function drawStandsImage(ctx, L, img) {
   if (boxAspect / imgAspect > 1.55) {
     const roofH = Math.round(standBottom * 0.22);
     // Alt bölüm: üst tribün alt sıraları + loca camları + alt tribün tamamı
-    const crowdSy = Math.round(img.height * 0.42);
+    const crowdSy = Math.round(img.height * 0.36);
     const crowdSh = img.height - crowdSy;
     const crowdY = roofH - 12;
     ctx.drawImage(img, 0, crowdSy, img.width, crowdSh, 0, crowdY, w, standBottom - crowdY);
@@ -1373,12 +1377,12 @@ function drawStandsImage(ctx, L, img) {
 
     // Çatı ile tribün arasındaki projektör sisi geçişi
     ctx.filter = 'none';
-    const seam = ctx.createLinearGradient(0, roofH - 16, 0, roofH + 16);
-    seam.addColorStop(0, 'rgba(38, 56, 78, 0.35)');
-    seam.addColorStop(0.5, 'rgba(54, 76, 102, 0.55)');
-    seam.addColorStop(1, 'rgba(18, 30, 52, 0)');
+    const seam = ctx.createLinearGradient(0, roofH - 18, 0, roofH + 18);
+    seam.addColorStop(0, 'rgba(24, 36, 52, 0.25)');
+    seam.addColorStop(0.5, 'rgba(30, 44, 62, 0.42)');
+    seam.addColorStop(1, 'rgba(14, 24, 42, 0)');
     ctx.fillStyle = seam;
-    ctx.fillRect(0, roofH - 16, w, 32);
+    ctx.fillRect(0, roofH - 18, w, 36);
   } else {
     const scale = Math.max(w / img.width, standBottom / img.height);
     const dw = img.width * scale;
