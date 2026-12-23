@@ -956,14 +956,34 @@ function strokeDiamondMesh(ctx, P, nu, nv) {
   ctx.stroke();
 }
 
+function strokeBraidedMesh(ctx, P, nu, nv, lw, lightColor, shadowAlpha = 0.36) {
+  ctx.save();
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  // 1. Geçiş: File ipinin kendi gölge hacmi
+  ctx.save();
+  ctx.translate(0.65, 0.85);
+  ctx.strokeStyle = `rgba(3, 8, 16, ${shadowAlpha})`;
+  ctx.lineWidth = lw * 1.48;
+  strokeDiamondMesh(ctx, P, nu, nv);
+  ctx.restore();
+
+  // 2. Geçiş: Projektör ışığı alan örgülü naylon ip
+  ctx.strokeStyle = lightColor;
+  ctx.lineWidth = lw;
+  strokeDiamondMesh(ctx, P, nu, nv);
+  ctx.restore();
+}
+
 function drawGoalBack(ctx, L, netNodes) {
   const g = L.goal;
-  const lw = Math.max(0.7, L.U * 0.011);
+  const lw = Math.max(0.75, L.U * 0.012);
 
-  // Kale içi derinlik gölgesi (düzgün dışbükey çokgen)
+  // Kale içi derinlik gölgesi (düzgün dışbükey çokgen + yan gölge geçişi)
   const inner = ctx.createLinearGradient(0, g.topY, 0, g.bottomY);
-  inner.addColorStop(0, 'rgba(2, 6, 14, 0.42)');
-  inner.addColorStop(1, 'rgba(2, 14, 8, 0.16)');
+  inner.addColorStop(0, 'rgba(2, 6, 14, 0.5)');
+  inner.addColorStop(0.55, 'rgba(2, 10, 14, 0.34)');
+  inner.addColorStop(1, 'rgba(2, 16, 10, 0.16)');
   ctx.fillStyle = inner;
   ctx.beginPath();
   ctx.moveTo(g.left, g.topY);
@@ -975,120 +995,231 @@ function drawGoalBack(ctx, L, netNodes) {
   ctx.closePath();
   ctx.fill();
 
-  // Arka zemin çubuğu temas gölgesi
-  const baseShadow = ctx.createLinearGradient(0, g.backBottomY - 4, 0, g.backBottomY + 6);
-  baseShadow.addColorStop(0, 'rgba(0,0,0,0.28)');
+  // Dış arka gergi direkleri (modern Avrupa stadyum kalesi) ve çelik gergi halatları
+  const stanLx = g.backLeft - L.U * 0.18;
+  const stanRx = g.backRight + L.U * 0.18;
+  const stanTopY = g.backTopY - L.U * 0.24;
+  const stanBotY = g.backBottomY - L.U * 0.03;
+
+  const drawStanchion = (sx, gx, gy, tx, ty) => {
+    // Çelik gergi halatı
+    ctx.strokeStyle = 'rgba(20, 32, 48, 0.72)';
+    ctx.lineWidth = Math.max(1.1, L.U * 0.018);
+    ctx.beginPath();
+    ctx.moveTo(sx, stanTopY + 3);
+    ctx.lineTo(tx, ty);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(180, 200, 224, 0.45)';
+    ctx.lineWidth = Math.max(0.8, L.U * 0.012);
+    ctx.beginPath();
+    ctx.moveTo(sx, stanTopY + 3);
+    ctx.lineTo(gx, gy);
+    ctx.stroke();
+
+    // Zemin teması + destek dikmesi
+    softEllipse(ctx, sx, stanBotY + 2, L.U * 0.06, L.U * 0.018, 0, 0.42);
+    const poleW = Math.max(2.2, L.U * 0.044);
+    const pg = ctx.createLinearGradient(sx - poleW * 0.5, 0, sx + poleW * 0.5, 0);
+    pg.addColorStop(0, '#1e293b');
+    pg.addColorStop(0.4, '#64748b');
+    pg.addColorStop(1, '#0f172a');
+    ctx.fillStyle = pg;
+    ctx.fillRect(sx - poleW * 0.5, stanTopY, poleW, stanBotY - stanTopY);
+  };
+  drawStanchion(stanLx, g.backLeft, g.backTopY, stanLx - L.U * 0.14, stanBotY + 2);
+  drawStanchion(stanRx, g.backRight, g.backTopY, stanRx + L.U * 0.14, stanBotY + 2);
+
+  // Arka zemin eteği ve alt boru temas gölgesi
+  const baseShadow = ctx.createLinearGradient(0, g.backBottomY - 5, 0, g.backBottomY + 7);
+  baseShadow.addColorStop(0, 'rgba(0,0,0,0)');
+  baseShadow.addColorStop(0.42, 'rgba(0,0,0,0.42)');
   baseShadow.addColorStop(1, 'rgba(0,0,0,0)');
   ctx.fillStyle = baseShadow;
-  ctx.fillRect(g.backLeft, g.backBottomY - 2, g.backRight - g.backLeft, 8);
+  ctx.fillRect(g.backLeft - 4, g.backBottomY - 5, g.backRight - g.backLeft + 8, 12);
 
-  // Arka file (yay-kütle, elmas örgü)
+  // Arka file (yay-kütle, çift katmanlı elmas örgü)
   const backP = (c, r) => {
     const n = netNodes[r][c];
     const u = c / NET_COLS;
     const v = r / NET_ROWS;
-    const sag = Math.sin(u * Math.PI) * Math.sin(v * Math.PI) * L.U * 0.04;
+    const sag = Math.sin(u * Math.PI) * Math.sin(v * Math.PI) * L.U * 0.045;
+    const topDroop = (1 - v) * Math.sin(u * Math.PI) * L.U * 0.016;
     return {
       x: lerp(g.backLeft, g.backRight, u) + n.ox,
-      y: lerp(g.backTopY, g.backBottomY, v) + n.oy + sag,
+      y: lerp(g.backTopY, g.backBottomY, v) + n.oy + sag + topDroop,
     };
   };
-  ctx.strokeStyle = 'rgba(236, 242, 250, 0.36)';
-  ctx.lineWidth = lw;
-  strokeDiamondMesh(ctx, backP, NET_COLS, NET_ROWS);
+  strokeBraidedMesh(ctx, backP, NET_COLS, NET_ROWS, lw, 'rgba(234, 240, 247, 0.44)', 0.42);
 
   // Yan fileler
-  ctx.strokeStyle = 'rgba(236, 242, 250, 0.26)';
   const sideRows = NET_ROWS;
   const sideCols = 3;
   const leftP = (i, j) => {
     const u = i / sideCols;
     const v = j / sideRows;
+    const sag = Math.sin(u * Math.PI) * Math.sin(v * Math.PI) * L.U * 0.016;
     return {
       x: lerp(g.left, g.backLeft, u),
-      y: lerp(lerp(g.topY, g.bottomY, v), lerp(g.backTopY, g.backBottomY, v), u),
+      y: lerp(lerp(g.topY, g.bottomY, v), lerp(g.backTopY, g.backBottomY, v), u) + sag,
     };
   };
   const rightP = (i, j) => {
     const u = i / sideCols;
     const v = j / sideRows;
+    const sag = Math.sin(u * Math.PI) * Math.sin(v * Math.PI) * L.U * 0.016;
     return {
       x: lerp(g.right, g.backRight, u),
-      y: lerp(lerp(g.topY, g.bottomY, v), lerp(g.backTopY, g.backBottomY, v), u),
+      y: lerp(lerp(g.topY, g.bottomY, v), lerp(g.backTopY, g.backBottomY, v), u) + sag,
     };
   };
-  strokeDiamondMesh(ctx, leftP, sideCols, sideRows);
-  strokeDiamondMesh(ctx, rightP, sideCols, sideRows);
+  strokeBraidedMesh(ctx, leftP, sideCols, sideRows, lw * 0.94, 'rgba(228, 236, 245, 0.34)', 0.34);
+  strokeBraidedMesh(ctx, rightP, sideCols, sideRows, lw * 0.94, 'rgba(228, 236, 245, 0.34)', 0.34);
 
   // Tavan filesi
   const roofP = (i, j) => {
     const u = i / NET_COLS;
     const v = j / 2;
+    const sag = Math.sin(u * Math.PI) * Math.sin(v * Math.PI) * L.U * 0.022;
     return {
       x: lerp(lerp(g.left, g.right, u), lerp(g.backLeft, g.backRight, u), v),
-      y: lerp(g.topY, g.backTopY, v),
+      y: lerp(g.topY, g.backTopY, v) + sag,
     };
   };
-  strokeDiamondMesh(ctx, roofP, NET_COLS, 2);
+  strokeBraidedMesh(ctx, roofP, NET_COLS, 2, lw * 0.95, 'rgba(232, 238, 246, 0.38)', 0.3);
 
-  // Arka destek boruları
-  ctx.strokeStyle = 'rgba(205, 214, 228, 0.6)';
-  ctx.lineWidth = Math.max(1.3, L.U * 0.04);
+  // Kalın alt ağ eteği halatı ve yan zemin demirleri
+  ctx.save();
   ctx.lineCap = 'round';
+  ctx.strokeStyle = 'rgba(210, 220, 232, 0.56)';
+  ctx.lineWidth = Math.max(1.6, L.U * 0.036);
+  ctx.beginPath();
+  ctx.moveTo(g.left, g.bottomY);
+  ctx.lineTo(g.backLeft, g.backBottomY);
+  ctx.lineTo(g.backRight, g.backBottomY);
+  ctx.lineTo(g.right, g.bottomY);
+  ctx.stroke();
+
+  // Arka üst gergi ipi
+  ctx.strokeStyle = 'rgba(236, 242, 248, 0.5)';
+  ctx.lineWidth = Math.max(1.2, L.U * 0.024);
+  ctx.beginPath();
+  ctx.moveTo(g.backLeft, g.backTopY);
+  ctx.quadraticCurveTo((g.backLeft + g.backRight) * 0.5, g.backTopY + L.U * 0.016, g.backRight, g.backTopY);
+  ctx.stroke();
+
+  // Arka köşe yan destek boruları
+  ctx.strokeStyle = 'rgba(176, 188, 206, 0.58)';
+  ctx.lineWidth = Math.max(1.4, L.U * 0.038);
   ctx.beginPath();
   ctx.moveTo(g.left, g.topY);
   ctx.lineTo(g.backLeft, g.backTopY);
   ctx.lineTo(g.backLeft, g.backBottomY);
-  ctx.lineTo(g.left, g.bottomY);
   ctx.moveTo(g.right, g.topY);
   ctx.lineTo(g.backRight, g.backTopY);
   ctx.lineTo(g.backRight, g.backBottomY);
-  ctx.lineTo(g.right, g.bottomY);
   ctx.stroke();
-  ctx.lineWidth = Math.max(1, L.U * 0.025);
-  ctx.strokeStyle = 'rgba(205, 214, 228, 0.4)';
-  ctx.beginPath();
-  ctx.moveTo(g.backLeft, g.backTopY);
-  ctx.lineTo(g.backRight, g.backTopY);
-  ctx.moveTo(g.backLeft, g.backBottomY);
-  ctx.lineTo(g.backRight, g.backBottomY);
-  ctx.stroke();
+  ctx.restore();
 }
 
 function drawGoalFrame(ctx, L) {
   const g = L.goal;
-  const r = Math.max(3.2, L.U * 0.065);
+  const r = Math.max(3.5, L.U * 0.068);
 
-  const vPost = (x) => {
-    const grad = ctx.createLinearGradient(x - r, 0, x + r, 0);
-    grad.addColorStop(0, '#8e99a8');
-    grad.addColorStop(0.3, '#ffffff');
-    grad.addColorStop(0.55, '#eef2f7');
-    grad.addColorStop(1, '#6f7a89');
-    ctx.fillStyle = grad;
-    ctx.fillRect(x - r, g.topY - r, r * 2, g.height + r);
-    // Zemin teması
-    ctx.fillStyle = 'rgba(0,0,0,0.35)';
-    ctx.fillRect(x - r, g.bottomY - 1.5, r * 2, 2.5);
-  };
-  vPost(g.left);
-  vPost(g.right);
+  // Direk tabanlarında yumuşak zemin temas gölgeleri ve soket halkaları
+  for (const px of [g.left, g.right]) {
+    softEllipse(ctx, px, g.bottomY + 1.5, r * 2.1, r * 0.65, 0, 0.48);
+  }
 
-  const hg = ctx.createLinearGradient(0, g.topY - r, 0, g.topY + r);
-  hg.addColorStop(0, '#ffffff');
-  hg.addColorStop(0.45, '#eef2f7');
-  hg.addColorStop(1, '#6f7a89');
-  ctx.fillStyle = hg;
+  // Tek parça U-profil kırpma (dirsek birleşimlerinde dikiş çizgisi oluşmaz)
+  ctx.save();
   ctx.beginPath();
-  ctx.roundRect(g.left - r, g.topY - r, g.width + r * 2, r * 2, r * 0.6);
-  ctx.fill();
+  ctx.moveTo(g.left - r, g.bottomY);
+  ctx.lineTo(g.left - r, g.topY - r * 0.15);
+  ctx.arcTo(g.left - r, g.topY - r, g.left, g.topY - r, r * 0.85);
+  ctx.lineTo(g.right, g.topY - r);
+  ctx.arcTo(g.right + r, g.topY - r, g.right + r, g.topY - r * 0.15, r * 0.85);
+  ctx.lineTo(g.right + r, g.bottomY);
+  ctx.lineTo(g.right - r, g.bottomY);
+  ctx.lineTo(g.right - r, g.topY + r);
+  ctx.lineTo(g.left + r, g.topY + r);
+  ctx.lineTo(g.left + r, g.bottomY);
+  ctx.closePath();
+  ctx.clip();
 
-  // İnce parlama (bloom)
+  // Sol ve sağ dikey alüminyum direkler (üstten gelen projektör silindirik parlaklığı)
+  const drawPostShading = (x) => {
+    const grad = ctx.createLinearGradient(x - r, 0, x + r, 0);
+    grad.addColorStop(0, '#788496');
+    grad.addColorStop(0.28, '#f8fbff');
+    grad.addColorStop(0.55, '#e8eef5');
+    grad.addColorStop(0.84, '#9eaab9');
+    grad.addColorStop(1, '#5d6878');
+    ctx.fillStyle = grad;
+    ctx.fillRect(x - r - 1, g.topY - r - 1, r * 2 + 2, g.height + r + 2);
+
+    // Alt kısımda çimden seken ince yeşil ışık yansıması
+    const greenBounce = ctx.createLinearGradient(0, g.bottomY - g.height * 0.28, 0, g.bottomY);
+    greenBounce.addColorStop(0, 'rgba(28, 128, 62, 0)');
+    greenBounce.addColorStop(1, 'rgba(24, 118, 56, 0.24)');
+    ctx.fillStyle = greenBounce;
+    ctx.fillRect(x - r - 1, g.bottomY - g.height * 0.28, r * 2 + 2, g.height * 0.28 + 2);
+  };
+  drawPostShading(g.left);
+  drawPostShading(g.right);
+
+  // Üst direk (kavisli dirseklere kesintisiz geçiş)
+  const hg = ctx.createLinearGradient(0, g.topY - r, 0, g.topY + r);
+  hg.addColorStop(0, '#f9fcff');
+  hg.addColorStop(0.32, '#ffffff');
+  hg.addColorStop(0.62, '#e2e9f2');
+  hg.addColorStop(1, '#5f6a79');
+  ctx.fillStyle = hg;
+  ctx.fillRect(g.left + r * 0.75, g.topY - r - 1, g.width - r * 1.5, r * 2 + 2);
+
+  // Dirsek geçiş yumuşatma (köşe yuvarlaklığı + ön kenar parlama şeridi)
+  for (const [cx, sign] of [
+    [g.left, 1],
+    [g.right, -1],
+  ]) {
+    const cg = ctx.createRadialGradient(cx, g.topY, 0, cx, g.topY, r * 1.55);
+    cg.addColorStop(0, '#f6f9fd');
+    cg.addColorStop(0.6, '#d9e2ec');
+    cg.addColorStop(1, 'rgba(130, 142, 158, 0)');
+    ctx.fillStyle = cg;
+    ctx.fillRect(cx - r * 1.2, g.topY - r * 1.2, r * 2.4, r * 2.4);
+
+    // İnce file bağlama klipsi çizgisi dirsek altında
+    ctx.fillStyle = 'rgba(20, 28, 38, 0.22)';
+    ctx.fillRect(cx - sign * r * 0.2, g.topY + r * 0.9, r * 0.4, 2);
+  }
+
+  // Taban zemin soket gölgesi
+  const footSh = ctx.createLinearGradient(0, g.bottomY - 6, 0, g.bottomY + 1);
+  footSh.addColorStop(0, 'rgba(0,0,0,0)');
+  footSh.addColorStop(1, 'rgba(4,12,8,0.45)');
+  ctx.fillStyle = footSh;
+  ctx.fillRect(g.left - r, g.bottomY - 6, r * 2, 7);
+  ctx.fillRect(g.right - r, g.bottomY - 6, r * 2, 7);
+
+  ctx.restore();
+
+  // Üst/yan file tutturma klipsleri (ince koyu noktalar)
+  ctx.save();
+  ctx.fillStyle = 'rgba(22, 30, 42, 0.55)';
+  const clipStep = Math.max(12, L.U * 0.13);
+  for (let x = g.left + r * 2; x < g.right - r * 2; x += clipStep) {
+    ctx.fillRect(x, g.topY + r * 0.72, 2.2, 2.2);
+  }
+  ctx.restore();
+
+  // Gerçekçi hafif optik projektör parlaması (bloom)
   ctx.save();
   ctx.globalCompositeOperation = 'screen';
-  ctx.strokeStyle = 'rgba(255,255,255,0.18)';
-  ctx.lineWidth = r * 2.6;
-  ctx.filter = 'blur(3px)';
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.11)';
+  ctx.lineWidth = r * 2.4;
+  ctx.lineJoin = 'round';
+  ctx.filter = 'blur(3.5px)';
   ctx.beginPath();
   ctx.moveTo(g.left, g.bottomY);
   ctx.lineTo(g.left, g.topY);
@@ -1405,104 +1536,221 @@ function drawStandsImage(ctx, L, img) {
 function drawBoards(ctx, L) {
   const { w, horizonY, boardH } = L;
   const y = horizonY - boardH;
+
+  // Pano gövdesi (alüminyum üst şapka + koyu LED kabini)
   const g = ctx.createLinearGradient(0, y, 0, horizonY);
-  g.addColorStop(0, '#081530');
-  g.addColorStop(1, '#040b1a');
+  g.addColorStop(0, '#0a172c');
+  g.addColorStop(0.5, '#071225');
+  g.addColorStop(1, '#030812');
   ctx.fillStyle = g;
   ctx.fillRect(0, y, w, boardH);
 
+  // LED paneller arası hafif renkli vurgu şeritleri
+  const items = ['GECE DERBİSİ', 'CANLI PENALTI ARENA', 'KICK LIVE', 'GECE DERBİSİ', 'CANLI PENALTI ARENA'];
+  const panelW = w / items.length;
+  for (let i = 0; i < items.length; i++) {
+    const px = i * panelW;
+    const isKick = items[i] === 'KICK LIVE';
+    const acc = isKick ? 'rgba(83, 252, 24, 0.16)' : i % 2 === 0 ? 'rgba(56, 189, 248, 0.1)' : 'rgba(251, 191, 36, 0.1)';
+    const panelG = ctx.createRadialGradient(px + panelW * 0.5, y + boardH * 0.5, 4, px + panelW * 0.5, y + boardH * 0.5, panelW * 0.65);
+    panelG.addColorStop(0, acc);
+    panelG.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = panelG;
+    ctx.fillRect(px, y, panelW, boardH);
+
+    // Kabin birleşim çizgisi
+    if (i > 0) {
+      ctx.fillStyle = 'rgba(2, 6, 12, 0.85)';
+      ctx.fillRect(px - 1, y, 2, boardH);
+    }
+  }
+
+  // Üst ince LED ışık & metal şapka kenarı
   const strip = ctx.createLinearGradient(0, 0, w, 0);
   strip.addColorStop(0, 'rgba(16, 185, 129, 0.55)');
   strip.addColorStop(0.5, 'rgba(251, 191, 36, 0.7)');
   strip.addColorStop(1, 'rgba(56, 189, 248, 0.55)');
   ctx.fillStyle = strip;
-  ctx.fillRect(0, y, w, 2);
+  ctx.fillRect(0, y, w, 1.5);
 
   ctx.save();
-  ctx.shadowColor = 'rgba(120, 200, 255, 0.55)';
-  ctx.shadowBlur = 8;
-  ctx.fillStyle = 'rgba(232, 240, 250, 0.82)';
-  ctx.font = `700 ${Math.round(boardH * 0.52)}px "Barlow Condensed", sans-serif`;
+  ctx.shadowColor = 'rgba(120, 200, 255, 0.45)';
+  ctx.shadowBlur = 7;
+  ctx.fillStyle = 'rgba(232, 240, 250, 0.84)';
+  ctx.font = `700 ${Math.round(boardH * 0.5)}px "Barlow Condensed", sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  const items = ['GECE DERBİSİ', 'CANLI PENALTI ARENA', 'KICK LIVE', 'GECE DERBİSİ', 'CANLI PENALTI ARENA'];
   for (let i = 0; i < items.length; i++) {
-    ctx.fillText(items[i], (w / items.length) * (i + 0.5), y + boardH * 0.56);
+    ctx.fillText(items[i], panelW * (i + 0.5), y + boardH * 0.55);
   }
   ctx.restore();
 
-  // Pano zemin gölgesi
-  const sh = ctx.createLinearGradient(0, horizonY, 0, horizonY + boardH * 0.8);
-  sh.addColorStop(0, 'rgba(0,0,0,0.45)');
+  // Gerçekçi LED piksel yatay tarama dokusu
+  ctx.fillStyle = 'rgba(2, 6, 14, 0.24)';
+  for (let sy = y + 2; sy < horizonY; sy += 3) {
+    ctx.fillRect(0, sy, w, 1);
+  }
+
+  // Çim üst kenarına yansıyan LED ışığı + pano zemin gölgesi
+  const sh = ctx.createLinearGradient(0, horizonY, 0, horizonY + boardH * 0.95);
+  sh.addColorStop(0, 'rgba(0,0,0,0.52)');
+  sh.addColorStop(0.45, 'rgba(0,0,0,0.14)');
   sh.addColorStop(1, 'rgba(0,0,0,0)');
   ctx.fillStyle = sh;
-  ctx.fillRect(0, horizonY, w, boardH * 0.8);
+  ctx.fillRect(0, horizonY, w, boardH * 0.95);
+
+  const glowSpill = ctx.createLinearGradient(0, horizonY, 0, horizonY + boardH * 1.15);
+  glowSpill.addColorStop(0, 'rgba(90, 210, 150, 0.08)');
+  glowSpill.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = glowSpill;
+  ctx.fillRect(0, horizonY, w, boardH * 1.15);
 }
 
 function drawPitch(ctx, L, seed) {
   const { w, h, horizonY } = L;
   const rand = mulberry32(seed + 77);
+  const ph = h - horizonY;
 
   const pg = ctx.createLinearGradient(0, horizonY, 0, h);
-  pg.addColorStop(0, '#0b3a24');
-  pg.addColorStop(0.4, '#11552f');
-  pg.addColorStop(1, '#0a3820');
+  pg.addColorStop(0, '#09311d');
+  pg.addColorStop(0.35, '#0f4c2a');
+  pg.addColorStop(0.75, '#12532e');
+  pg.addColorStop(1, '#09321b');
   ctx.fillStyle = pg;
-  ctx.fillRect(0, horizonY, w, h - horizonY);
+  ctx.fillRect(0, horizonY, w, ph);
 
-  // Biçim şeritleri (perspektif)
-  const stripes = 10;
-  for (let i = 0; i < stripes; i++) {
-    const y0 = lerp(horizonY, h, Math.pow(i / stripes, 1.5));
-    const y1 = lerp(horizonY, h, Math.pow((i + 1) / stripes, 1.5));
-    ctx.fillStyle = i % 2 === 0 ? 'rgba(170, 255, 200, 0.045)' : 'rgba(0, 0, 0, 0.08)';
-    ctx.fillRect(0, y0, w, y1 - y0);
+  // Doğal çok tonlu organik çim dalgalanmaları (plastik düzlüğü kırar)
+  for (let i = 0; i < 110; i++) {
+    const t = Math.pow(rand(), 0.78);
+    const x = rand() * w;
+    const y = lerp(horizonY, h, t);
+    const rx = lerp(18, 120, t) * (0.7 + rand() * 0.9);
+    const ry = rx * lerp(0.18, 0.34, t);
+    const rg = ctx.createRadialGradient(x, y, 0, x, y, rx);
+    const warm = rand() > 0.48;
+    const a = 0.035 + rand() * 0.045;
+    rg.addColorStop(0, warm ? `rgba(52, 148, 72, ${a})` : `rgba(4, 24, 12, ${a * 1.25})`);
+    rg.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(1, ry / rx);
+    ctx.fillStyle = rg;
+    ctx.beginPath();
+    ctx.arc(0, 0, rx, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
   }
 
-  // Çim dokusu (perspektif ölçekli kısa lifler)
-  const blades = Math.floor((w * (h - horizonY)) / 90);
+  // Biçim şeritleri (yumuşatılmış perspektif sınırlar)
+  const stripes = 11;
+  for (let i = 0; i < stripes; i++) {
+    const y0 = lerp(horizonY, h, Math.pow(i / stripes, 1.48));
+    const y1 = lerp(horizonY, h, Math.pow((i + 1) / stripes, 1.48));
+    const bandH = y1 - y0;
+    const sg = ctx.createLinearGradient(0, y0, 0, y1);
+    if (i % 2 === 0) {
+      sg.addColorStop(0, 'rgba(155, 245, 182, 0.015)');
+      sg.addColorStop(0.12, 'rgba(160, 248, 188, 0.052)');
+      sg.addColorStop(0.88, 'rgba(160, 248, 188, 0.052)');
+      sg.addColorStop(1, 'rgba(155, 245, 182, 0.015)');
+    } else {
+      sg.addColorStop(0, 'rgba(0, 12, 6, 0.02)');
+      sg.addColorStop(0.12, 'rgba(0, 12, 6, 0.095)');
+      sg.addColorStop(0.88, 'rgba(0, 12, 6, 0.095)');
+      sg.addColorStop(1, 'rgba(0, 12, 6, 0.02)');
+    }
+    ctx.fillStyle = sg;
+    ctx.fillRect(0, y0, w, bandH);
+  }
+
+  // Altıpas ve penaltı noktası çevresinde gerçekçi krampon/yıpranma izleri
+  const drawWornPatch = (wx, wy, rx, ry, count) => {
+    const wg = ctx.createRadialGradient(wx, wy, 0, wx, wy, rx);
+    wg.addColorStop(0, 'rgba(34, 48, 22, 0.24)');
+    wg.addColorStop(0.65, 'rgba(18, 42, 18, 0.12)');
+    wg.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.save();
+    ctx.translate(wx, wy);
+    ctx.scale(1, ry / rx);
+    ctx.fillStyle = wg;
+    ctx.beginPath();
+    ctx.arc(0, 0, rx, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    for (let j = 0; j < count; j++) {
+      const ang = rand() * Math.PI * 2;
+      const dist = Math.sqrt(rand());
+      const sx = wx + Math.cos(ang) * rx * dist * 0.78;
+      const sy = wy + Math.sin(ang) * ry * dist * 0.78;
+      ctx.fillStyle = rand() > 0.35 ? 'rgba(26, 28, 16, 0.22)' : 'rgba(62, 118, 52, 0.14)';
+      ctx.fillRect(sx, sy, 2 + rand() * 3.5, 1 + rand() * 1.4);
+    }
+  };
+  drawWornPatch(w * 0.5, L.goal.bottomY + 3, L.goal.width * 0.22, L.U * 0.11, 26);
+  drawWornPatch(L.ballX - 0.18 * L.U2, L.spotY + 4, L.U2 * 0.36, L.U2 * 0.11, 24);
+
+  // Yüksek yoğunluklu perspektif çim lifleri (koyu kök + ıslak üst parlama)
+  const blades = Math.floor((w * ph) / 38);
   for (let i = 0; i < blades; i++) {
-    const t = Math.pow(rand(), 0.8);
+    const t = Math.pow(rand(), 0.76);
     const y = lerp(horizonY + 2, h, t);
     const x = rand() * w;
-    const len = lerp(0.6, 3.2, t);
+    const len = lerp(0.8, 4.4, t);
+    const spec = rand();
     ctx.strokeStyle =
-      rand() < 0.5 ? `rgba(160, 240, 180, ${0.04 + rand() * 0.05})` : `rgba(0, 20, 8, ${0.06 + rand() * 0.06})`;
-    ctx.lineWidth = lerp(0.5, 1.2, t);
+      spec < 0.34
+        ? `rgba(176, 246, 194, ${0.035 + rand() * 0.055})`
+        : spec < 0.65
+          ? `rgba(74, 168, 92, ${0.04 + rand() * 0.05})`
+          : `rgba(2, 18, 8, ${0.07 + rand() * 0.08})`;
+    ctx.lineWidth = lerp(0.45, 1.35, t);
     ctx.beginPath();
     ctx.moveTo(x, y);
-    ctx.lineTo(x + (rand() - 0.5) * len * 0.6, y - len);
+    ctx.lineTo(x + (rand() - 0.5) * len * 0.7, y - len);
     ctx.stroke();
   }
 
-  // Projektör ışık havuzları
+  // Projektör ışık havuzları + stadyum kenar karanlığı (vignette)
   const pools = [
-    { x: w * 0.5, y: L.goal.bottomY + (h - L.goal.bottomY) * 0.15, r: w * 0.42, a: 0.12 },
-    { x: w * 0.5, y: L.spotY, r: w * 0.3, a: 0.08 },
+    { x: w * 0.5, y: L.goal.bottomY + (h - L.goal.bottomY) * 0.18, r: w * 0.44, a: 0.13 },
+    { x: w * 0.5, y: L.spotY, r: w * 0.32, a: 0.09 },
   ];
   for (const p of pools) {
     const rg = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.r);
-    rg.addColorStop(0, `rgba(190, 255, 215, ${p.a})`);
-    rg.addColorStop(1, 'rgba(190, 255, 215, 0)');
+    rg.addColorStop(0, `rgba(205, 255, 224, ${p.a})`);
+    rg.addColorStop(1, 'rgba(205, 255, 224, 0)');
     ctx.fillStyle = rg;
-    ctx.fillRect(0, horizonY, w, h - horizonY);
+    ctx.fillRect(0, horizonY, w, ph);
   }
+
+  // Hafif kenar vinyeti (dikkati kaleye ve penaltı noktasına toplar)
+  const vig = ctx.createRadialGradient(w * 0.5, lerp(horizonY, h, 0.45), w * 0.25, w * 0.5, h * 0.6, w * 0.74);
+  vig.addColorStop(0, 'rgba(0,0,0,0)');
+  vig.addColorStop(1, 'rgba(2, 8, 12, 0.34)');
+  ctx.fillStyle = vig;
+  ctx.fillRect(0, horizonY, w, ph);
 }
 
 function drawPitchLines(ctx, L, transparent) {
   const { w, h, goal, spotY } = L;
   const k = h / 720;
-  const col = transparent ? 'rgba(255,255,255,0.7)' : 'rgba(244, 248, 252, 0.84)';
+  const chalkRand = mulberry32(991);
+  const col = transparent ? 'rgba(246, 250, 254, 0.72)' : 'rgba(235, 242, 246, 0.78)';
   ctx.save();
   ctx.fillStyle = col;
   ctx.strokeStyle = col;
   ctx.lineCap = 'round';
+  ctx.shadowColor = 'rgba(0, 14, 6, 0.25)';
+  ctx.shadowBlur = 1.6 * k;
 
   // Kale çizgisi
-  ctx.lineWidth = 2.2 * k;
+  const gx0 = transparent ? goal.left - goal.width * 0.25 : 0;
+  const gx1 = transparent ? goal.right + goal.width * 0.25 : w;
+  ctx.lineWidth = 2.4 * k;
   ctx.beginPath();
-  ctx.moveTo(transparent ? goal.left - goal.width * 0.25 : 0, goal.bottomY);
-  ctx.lineTo(transparent ? goal.right + goal.width * 0.25 : w, goal.bottomY);
+  ctx.moveTo(gx0, goal.bottomY);
+  ctx.lineTo(gx1, goal.bottomY);
   ctx.stroke();
 
   // Altıpas (perspektif kalınlıklı)
@@ -1523,9 +1771,9 @@ function drawPitchLines(ctx, L, transparent) {
     ctx.closePath();
     ctx.fill();
   };
-  trap(w * 0.5 - sixTop, goal.bottomY, w * 0.5 - sixBot, sixY, 1.1 * k, 1.5 * k);
-  trap(w * 0.5 + sixTop, goal.bottomY, w * 0.5 + sixBot, sixY, 1.1 * k, 1.5 * k);
-  ctx.lineWidth = 2.6 * k;
+  trap(w * 0.5 - sixTop, goal.bottomY, w * 0.5 - sixBot, sixY, 1.15 * k, 1.65 * k);
+  trap(w * 0.5 + sixTop, goal.bottomY, w * 0.5 + sixBot, sixY, 1.15 * k, 1.65 * k);
+  ctx.lineWidth = 2.9 * k;
   ctx.beginPath();
   ctx.moveTo(w * 0.5 - sixBot, sixY);
   ctx.lineTo(w * 0.5 + sixBot, sixY);
@@ -1535,41 +1783,67 @@ function drawPitchLines(ctx, L, transparent) {
     // Ceza sahası yan çizgileri
     const boxTop = goal.width * 1.12;
     const boxBot = w * 0.66;
-    trap(w * 0.5 - boxTop, goal.bottomY, w * 0.5 - boxBot, h * 1.02, 1.1 * k, 2.6 * k);
-    trap(w * 0.5 + boxTop, goal.bottomY, w * 0.5 + boxBot, h * 1.02, 1.1 * k, 2.6 * k);
+    trap(w * 0.5 - boxTop, goal.bottomY, w * 0.5 - boxBot, h * 1.02, 1.15 * k, 2.85 * k);
+    trap(w * 0.5 + boxTop, goal.bottomY, w * 0.5 + boxBot, h * 1.02, 1.15 * k, 2.85 * k);
   }
 
-  // Penaltı noktası
+  // Penaltı noktası (kireç boyalı çim)
   ctx.beginPath();
-  ctx.ellipse(w * 0.5, spotY + 2 * k, 7 * k, 2.8 * k, 0, 0, Math.PI * 2);
+  ctx.ellipse(w * 0.5, spotY + 2 * k, 8.2 * k, 3.1 * k, 0, 0, Math.PI * 2);
   ctx.fill();
+
+  // Çizgilerin arasından çıkan organik çim dokusu (plastik çizgi görüntüsünü kaldırır)
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = transparent ? 'rgba(18, 65, 36, 0.28)' : 'rgba(13, 62, 32, 0.34)';
+  for (let i = 0; i < 160; i++) {
+    const px = lerp(w * 0.5 - sixBot, w * 0.5 + sixBot, chalkRand());
+    ctx.fillRect(px, sixY + (chalkRand() - 0.5) * 2.5 * k, 1.4, 1.4);
+  }
+  for (let i = 0; i < 14; i++) {
+    const ang = chalkRand() * Math.PI * 2;
+    const dist = chalkRand() * 0.88;
+    ctx.fillRect(
+      w * 0.5 + Math.cos(ang) * 7.2 * k * dist,
+      spotY + 2 * k + Math.sin(ang) * 2.4 * k * dist,
+      1.3,
+      1.3,
+    );
+  }
   ctx.restore();
 }
 
 function drawGoalShadows(ctx, L) {
   const g = L.goal;
-  const r = Math.max(3.2, L.U * 0.065);
-  const len = g.height * 0.62;
+  const r = Math.max(3.5, L.U * 0.068);
+  const len = g.height * 0.54;
   ctx.save();
-  ctx.filter = `blur(${Math.max(1, L.U * 0.02)}px)`;
-  for (const dir of [-0.42, 0.42]) {
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.16)';
+  ctx.filter = `blur(${Math.max(2.5, L.U * 0.042)}px)`;
+  for (const dir of [-0.36, 0.36]) {
     const tips = [];
     for (const px of [g.left, g.right]) {
       const tx = px + dir * len;
-      const ty = g.bottomY + len * 0.55;
+      const ty = g.bottomY + len * 0.48;
       tips.push({ x: tx, y: ty });
+      const postGrad = ctx.createLinearGradient(px, g.bottomY, tx, ty);
+      postGrad.addColorStop(0, 'rgba(0, 6, 4, 0.22)');
+      postGrad.addColorStop(0.65, 'rgba(0, 6, 4, 0.1)');
+      postGrad.addColorStop(1, 'rgba(0, 6, 4, 0)');
+      ctx.fillStyle = postGrad;
       ctx.beginPath();
       ctx.moveTo(px - r, g.bottomY);
       ctx.lineTo(px + r, g.bottomY);
-      ctx.lineTo(tx + r * 1.4, ty);
-      ctx.lineTo(tx - r * 1.4, ty);
+      ctx.lineTo(tx + r * 2.1, ty);
+      ctx.lineTo(tx - r * 2.1, ty);
       ctx.closePath();
       ctx.fill();
     }
-    // Üst direk gölgesi
-    ctx.strokeStyle = 'rgba(0, 0, 0, 0.14)';
-    ctx.lineWidth = r * 2.4;
+    // Yumuşak üst direk zemin gölgesi
+    const barGrad = ctx.createLinearGradient(0, g.bottomY, 0, tips[0].y + r * 2);
+    barGrad.addColorStop(0, 'rgba(0, 6, 4, 0)');
+    barGrad.addColorStop(1, 'rgba(0, 6, 4, 0.11)');
+    ctx.strokeStyle = barGrad;
+    ctx.lineWidth = r * 3.1;
+    ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.moveTo(tips[0].x, tips[0].y);
     ctx.lineTo(tips[1].x, tips[1].y);
@@ -1625,14 +1899,60 @@ function buildBackground(bgCanvas, w, h, dpr, L, assets, transparent) {
 /* ------------------------------- Top ------------------------------- */
 function drawMatchBall(ctx, x, y, radius, spinAngle, groundY, customBall) {
   const hAbove = Math.max(0, groundY - y - radius);
-  const shadowAlpha = Math.max(0.1, 0.5 - hAbove / 300);
-  softEllipse(ctx, x + hAbove * 0.08, groundY + 1, radius * (1.2 + hAbove / 200), radius * 0.38 * (1 + hAbove / 320), 0, shadowAlpha);
+  const nearGround = 1 - clamp01(hAbove / (radius * 4.5));
+
+  // Kontakt gölge + projektör zemin gölgesi
+  if (nearGround > 0.02) {
+    softEllipse(ctx, x, groundY + 1.2, radius * 1.12, radius * 0.34, 0, 0.56 * nearGround);
+  }
+  const castAlpha = Math.max(0.1, 0.44 - hAbove / 280);
+  softEllipse(
+    ctx,
+    x + radius * 0.18 + hAbove * 0.12,
+    groundY + 1.8 + hAbove * 0.03,
+    radius * (1.28 + hAbove / 170),
+    radius * 0.42 * (1 + hAbove / 280),
+    0,
+    castAlpha,
+  );
 
   if (customBall) {
     ctx.save();
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, Math.PI * 2);
+    ctx.clip();
+
+    // Dönen maç topu dokusu (kenar pürüzünü önlemek için %3 taşmalı)
+    ctx.save();
     ctx.translate(x, y);
     ctx.rotate(spinAngle);
-    ctx.drawImage(customBall, -radius, -radius, radius * 2, radius * 2);
+    ctx.drawImage(customBall, -radius * 1.03, -radius * 1.03, radius * 2.06, radius * 2.06);
+    ctx.restore();
+
+    // Stadyum projektörlerine sabitlenmiş 3B küresel ışık & çim yansıması
+    const specG = ctx.createRadialGradient(
+      x - radius * 0.34,
+      y - radius * 0.36,
+      radius * 0.04,
+      x - radius * 0.12,
+      y - radius * 0.12,
+      radius * 1.15,
+    );
+    specG.addColorStop(0, 'rgba(255, 255, 255, 0.28)');
+    specG.addColorStop(0.32, 'rgba(255, 255, 255, 0.05)');
+    specG.addColorStop(0.72, 'rgba(5, 11, 22, 0.22)');
+    specG.addColorStop(1, 'rgba(2, 6, 14, 0.56)');
+    ctx.fillStyle = specG;
+    ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+
+    if (nearGround > 0.02) {
+      const bounceG = ctx.createLinearGradient(0, y + radius * 0.18, 0, y + radius);
+      bounceG.addColorStop(0, 'rgba(22, 92, 46, 0)');
+      bounceG.addColorStop(1, `rgba(26, 108, 52, ${0.3 * nearGround})`);
+      ctx.fillStyle = bounceG;
+      ctx.fillRect(x - radius, y, radius * 2, radius);
+    }
+
     ctx.restore();
     return;
   }
@@ -1818,67 +2138,131 @@ function drawPhotorealKeeper(ctx, L, time, phase, shot, keeperReady, keeperDive)
   drawReadyAt(startX, groundY, lerp(1, 1.12, dropK), lerp(1, 0.8, dropK), 1);
 }
 
-function drawPhotorealShooter(ctx, L, time, shot, shooterName, shooterColor, shooterReady, shooterKick) {
+function drawPhotorealShooter(
+  ctx,
+  L,
+  time,
+  shot,
+  shooterName,
+  shooterColor,
+  shooterReady,
+  shooterRun,
+  shooterWindup,
+  shooterKick,
+) {
   const U0 = L.U2;
-  const startX = L.ballX - 0.88 * U0;
-  const startG = L.spotY + 0.32 * U0;
-  const plantX = L.ballX - 0.24 * U0;
-  const plantG = L.spotY + 0.06 * U0;
+  const startX = L.ballX - 0.92 * U0;
+  const startG = L.spotY + 0.34 * U0;
+  const plantX = L.ballX - 0.23 * U0;
+  const plantG = L.spotY + 0.05 * U0;
 
   let gx = startX;
   let gy = startG;
   let scaleK = 1.05;
-  let runTilt = Math.sin(time * 1.3) * 0.01;
-  let breatheY = 1 + Math.sin(time * 2.1) * 0.008;
-  let kickMix = 0;
+  let bodyTilt = Math.sin(time * 1.3) * 0.012;
+  let breatheY = 1 + Math.sin(time * 2.1) * 0.009;
+  let airborne = 0;
+
+  let readyW = 1;
+  let runW = 0;
+  let windupW = 0;
+  let kickW = 0;
 
   if (shot && shot.data) {
     const e = shot.elapsedSec;
-    const R = shot.runupSec;
-    const a = easeInOutQuad(clamp01(e / Math.max(0.2, R - 0.14)));
-    gx = lerp(startX, plantX, a);
-    gy = lerp(startG, plantG, a);
-    scaleK = lerp(1.05, 1.0, a);
+    const R = Math.max(0.45, shot.runupSec);
+    const col = ((Number(shot.data.shotZone) || 5) - 1) % 3;
+    const aimBias = col === 0 ? -0.025 : col === 2 ? 0.032 : 0.005;
 
-    if (e < R - 0.18) {
-      const phi = e * ((Math.PI * 2 * 2.4) / Math.max(0.3, R));
-      gy -= Math.abs(Math.cos(phi)) * 0.04 * U0;
-      runTilt = Math.sin(phi) * 0.045;
-      breatheY = 0.985;
+    // Koşu yolu (hafif yay çizerek topun sol-arkasına destek ayağı basar)
+    const approach = easeInOutQuad(clamp01(e / (R * 0.86)));
+    gx = lerp(startX, plantX, approach) - Math.sin(approach * Math.PI) * 0.055 * U0;
+    gy = lerp(startG, plantG, approach);
+    scaleK = lerp(1.05, 1.0, approach);
+
+    if (e <= R) {
+      const p = e / R;
+      if (p < 0.56) {
+        // 1 -> 2: Hazır duruştan hızlanma koşusuna geçiş
+        const intoRun = shooterRun ? clamp01(p / 0.14) : 0;
+        readyW = 1 - intoRun;
+        runW = intoRun;
+        const stride = p * Math.PI * 4.4;
+        const bob = Math.abs(Math.sin(stride));
+        gy -= bob * 0.042 * U0;
+        airborne = bob * 0.45;
+        bodyTilt = Math.sin(stride) * 0.048;
+        breatheY = 0.985 + bob * 0.02;
+      } else if (p < 0.86) {
+        // 2 -> 3: Koşu adımından bacak açma (windup) pozuna geçiş
+        const t = easeInOutQuad((p - 0.56) / 0.14);
+        const hold = clamp01((p - 0.56) / 0.3);
+        if (shooterWindup) {
+          runW = shooterRun ? 1 - t : 0;
+          windupW = t;
+          readyW = shooterRun ? 0 : 1 - t;
+        } else {
+          runW = shooterRun ? 1 - t * 0.5 : 0;
+          readyW = 1 - runW;
+        }
+        gy -= (1 - hold) * 0.018 * U0;
+        airborne = (1 - hold) * 0.16;
+        bodyTilt = lerp(0.025, -0.036, hold);
+        breatheY = 1;
+      } else {
+        // 3 -> 4: Sert vuruş ve follow-through pozuna patlayıcı geçiş
+        const t = easeOutCubic((p - 0.86) / 0.13);
+        if (shooterKick) {
+          windupW = shooterWindup ? 1 - t : 0;
+          readyW = shooterWindup ? 0 : 1 - t;
+          kickW = t;
+        } else {
+          windupW = shooterWindup ? 1 : 0;
+          readyW = shooterWindup ? 0 : 1;
+        }
+        bodyTilt = lerp(-0.036, aimBias, t);
+        breatheY = 1;
+      }
     } else {
-      const enter = clamp01((e - (R - 0.18)) / 0.11);
-      const exit = clamp01((e - (R + 0.78)) / 0.45);
-      kickMix = shooterKick ? enter * (1 - exit) : 0;
-      runTilt = lerp(0, -0.02, kickMix);
+      // Vuruş sonrası follow-through tutuşu ve yavaşça normale dönüş
+      const after = e - R;
+      const settle = clamp01((after - 0.58) / 0.45);
+      const slide = easeOutCubic(after / 0.28);
+      gx += slide * 0.045 * U0;
+      gy -= slide * 0.022 * U0;
+      readyW = settle;
+      kickW = shooterKick ? 1 - settle : 0;
+      if (!shooterKick) readyW = 1;
+      bodyTilt = lerp(aimBias, 0, settle);
       breatheY = 1;
     }
   }
 
   const U = U0 * scaleK;
   const sh = 1.84 * U;
-  drawFigureShadows(ctx, gx, gy, U, 1 + kickMix * 0.25, 0);
+  const spread = 1 + kickW * 0.28 + windupW * 0.24;
+  drawFigureShadows(ctx, gx, gy + airborne * 0.035 * U, U, spread, airborne);
 
-  if (kickMix < 0.99 && shooterReady) {
-    const rw = sh * (shooterReady.width / shooterReady.height);
-    const dh = sh * breatheY;
+  const drawPose = (img, alpha, footRatio, scaleY = 1) => {
+    if (!img || alpha <= 0.01) return;
+    const w = sh * (img.width / img.height);
+    const h = sh * scaleY;
     ctx.save();
-    ctx.globalAlpha = 1 - kickMix;
+    ctx.globalAlpha = clamp01(alpha);
     ctx.translate(gx, gy);
-    ctx.rotate(runTilt);
-    ctx.drawImage(shooterReady, -rw / 2, -dh, rw, dh);
+    ctx.rotate(bodyTilt);
+    ctx.drawImage(img, -w * footRatio, -h, w, h);
     ctx.restore();
-  }
+  };
 
-  if (kickMix > 0.01 && shooterKick) {
-    const kw = sh * (shooterKick.width / shooterKick.height);
-    ctx.save();
-    ctx.globalAlpha = kickMix;
-    // Destek ayağı shooter_kick görselinin yatay 0.509 oranında
-    ctx.drawImage(shooterKick, gx - kw * 0.509, gy - sh, kw, sh);
-    ctx.restore();
-  }
+  drawPose(shooterReady, readyW, 0.5, breatheY);
+  drawPose(shooterRun, runW, 0.45, breatheY);
+  drawPose(shooterWindup, windupW, 0.518, 1);
+  drawPose(shooterKick, kickW, 0.495, 1);
 
-  drawShooterTag(ctx, shooterName, shooterColor, gx - 0.34 * U, gy - 1.48 * U, U);
+  // Kafa merkezine göre hafif sağa/sola kayan oyuncu etiketi (vuruşta omuz hizasında kalır)
+  const headShiftX = kickW * 0.16 * U + windupW * 0.02 * U;
+  drawShooterTag(ctx, shooterName, shooterColor, gx + headShiftX - 0.34 * U, gy - 1.48 * U, U);
 }
 
 /* ============================== BİLEŞEN ============================== */
@@ -1891,6 +2275,8 @@ export default function StadiumCanvas({ gameState, transparent = false, onShotKi
     keeperReady: null,
     keeperDive: null,
     shooterReady: null,
+    shooterRun: null,
+    shooterWindup: null,
     shooterKick: null,
     ball: null,
   });
@@ -2111,8 +2497,8 @@ export default function StadiumCanvas({ gameState, transparent = false, onShotKi
       }
 
       // ---- Top hesabı ----
-      const ballRestR = 0.12 * L.U2;
-      const ballGoalR = 0.12 * L.U;
+      const ballRestR = 0.145 * L.U2;
+      const ballGoalR = 0.138 * L.U;
       let ballX = L.ballX;
       let ballY = L.spotY - ballRestR;
       let ballGround = L.spotY;
@@ -2130,6 +2516,28 @@ export default function StadiumCanvas({ gameState, transparent = false, onShotKi
         if (anim.shot.elapsedSec >= runupSec) {
           if (!anim.shot.kicked) {
             anim.shot.kicked = true;
+            anim.shake = Math.max(anim.shake, 2.2);
+            // Vuruş anında çim parçaları, toprak ve beyaz penaltı kireci tozu
+            for (let k = 0; k < 14; k++) {
+              const isChalk = k < 6;
+              const isPlant = k >= 10;
+              const px = isPlant ? L.ballX - 0.24 * L.U2 : L.ballX;
+              const py = isPlant ? L.spotY + 0.04 * L.U2 : L.spotY - 1;
+              particles.push({
+                x: px + (Math.random() - 0.5) * 14,
+                y: py + (Math.random() - 0.5) * 4,
+                vx: (Math.random() - 0.5) * 150 + (col === 2 ? -30 : col === 0 ? 30 : 0),
+                vy: -(75 + Math.random() * 145),
+                life: 0,
+                maxLife: 0.32 + Math.random() * 0.28,
+                color: isChalk
+                  ? 'rgba(240, 245, 250, 0.72)'
+                  : k % 2 === 0
+                    ? '#1e5b2e'
+                    : '#133b1d',
+                size: isChalk ? 2.2 + Math.random() * 2.5 : 1.8 + Math.random() * 2.1,
+              });
+            }
             callbacksRef.current.onShotKick?.(data);
           }
           const fe = anim.shot.elapsedSec - runupSec;
@@ -2201,7 +2609,8 @@ export default function StadiumCanvas({ gameState, transparent = false, onShotKi
       drawGoalFrame(ctx, L);
 
       // ---- Kaleci ----
-      const { keeperReady, keeperDive, shooterReady, shooterKick } = assetsRef.current;
+      const { keeperReady, keeperDive, shooterReady, shooterRun, shooterWindup, shooterKick } =
+        assetsRef.current;
       if (keeperReady) {
         drawPhotorealKeeper(ctx, L, anim.time, phase, anim.shot, keeperReady, keeperDive);
       } else {
@@ -2223,7 +2632,18 @@ export default function StadiumCanvas({ gameState, transparent = false, onShotKi
         const color =
           anim.shot?.data?.shooterColor || state?.currentShooterColor || state?.lastResult?.shooterColor || '#38bdf8';
         if (shooterReady) {
-          drawPhotorealShooter(ctx, L, anim.time, anim.shot, shooterName, color, shooterReady, shooterKick);
+          drawPhotorealShooter(
+            ctx,
+            L,
+            anim.time,
+            anim.shot,
+            shooterName,
+            color,
+            shooterReady,
+            shooterRun,
+            shooterWindup,
+            shooterKick,
+          );
         } else {
           const sp = computeShooterPose(L, anim.time, anim.shot);
           drawFigureShadows(ctx, sp.pose.x, sp.groundY, sp.U, 1, 0);

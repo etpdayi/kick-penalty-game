@@ -1,13 +1,10 @@
-Bu klasöre kendi gerçekçi PNG/JPG/WebP görsellerinizi koyduğunuzda
-uygulama otomatik olarak bu görselleri kullanır.
+Bu klasore koyacaginiz opsiyonel ozel PNG/JPG/WebP gorseller otomatik yuklenir; dosya yoksa sahne prosedurel cizilir:
 
-Desteklenen dosya adları:
-- stands.jpg (veya stands.webp / stands.png) -> Kale arkasındaki tribün görseli
-- keeper_ready.png (veya keeper.png)        -> Kaleci hazır bekleme (şeffaf PNG)
-- keeper_dive.png                           -> Kaleci sağa dalış (şeffaf PNG)
-- shooter_ready.png                         -> Futbolcu arkadan hazır (şeffaf PNG)
-- shooter_kick.png                          -> Futbolcu şut vuruş anı (şeffaf PNG)
-- ball.png (veya ball.webp)                 -> Şeffaf arka planlı maç topu
-
-Not: Dosya yoksa hiçbir hata oluşmaz; uygulama yerleşik prosedürel sahneyi çizer.
-Yapılandırma için: client/src/lib/assetConfig.js
+- stands.jpg / stands.webp / stands.png        : Gece stadyumu arka plan ve dolu tribun gorseli
+- keeper_ready.png / keeper.png                : Kaleci hazirlik pozu (seffaf arka planli PNG)
+- keeper_dive.png                              : Kaleci saga ucus/kurtaris pozu (sol icin otomatik aynalanir)
+- shooter_ready.png                            : Sut cekecek oyuncu hazirlik pozu (seffaf arka planli PNG)
+- shooter_run.png                              : Sut cekecek oyuncu kosu adimi pozu (seffaf arka planli PNG)
+- shooter_windup.png                           : Sut cekecek oyuncu ayagini geriye acma pozu (seffaf arka planli PNG)
+- shooter_kick.png                             : Sut cekecek oyuncu vurus/follow-through pozu (seffaf arka planli PNG)
+- ball.png / ball.webp                         : Mac topu gorseli (seffaf arka planli PNG/WebP)
