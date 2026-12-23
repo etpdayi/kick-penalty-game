@@ -60,17 +60,28 @@ const io = new SocketIOServer(server, {
 
 let kickChatReader = null;
 
-function getFullState() {
-  return {
-    ...engine.getPublicState(),
-    kickChat: kickChatReader ? kickChatReader.getStatus() : null,
-  };
-}
-
 function broadcastState(eventTag = 'state') {
-  const payload = { eventTag, state: getFullState() };
-  io.to('display').emit('display:state', payload);
-  io.to('panel').emit('panel:state', payload);
+  const kickChat = kickChatReader ? kickChatReader.getStatus() : null;
+  io.to('display').emit('display:state', {
+    eventTag,
+    state: {
+      ...engine.getDisplayState(),
+      kickChat: kickChat
+        ? {
+            connected: kickChat.connected,
+            channelName: kickChat.channelName,
+            channelSlug: kickChat.channelSlug,
+          }
+        : null,
+    },
+  });
+  io.to('panel').emit('panel:state', {
+    eventTag,
+    state: {
+      ...engine.getPanelState(),
+      kickChat,
+    },
+  });
 }
 
 const engine = new PenaltyGameEngine({
@@ -156,27 +167,37 @@ app.use(express.json({ limit: '128kb' }));
 
 io.on('connection', (socket) => {
   const role = socket.handshake.auth?.role === 'panel' ? 'panel' : 'display';
-  const providedSecret = socket.handshake.auth?.secret || '';
+  const kickChat = kickChatReader ? kickChatReader.getStatus() : null;
 
   if (role === 'panel') {
-    if (!PANEL_SECRET || !constantTimeSecretMatch(providedSecret, PANEL_SECRET)) {
-      socket.emit('panel:auth_error', {
-        message: 'Panel şifresi hatalı. Lütfen PANEL_SECRET değerini kontrol edin.',
-      });
-      socket.disconnect(true);
-      return;
-    }
     socket.data.isPanel = true;
     socket.join('panel');
-    socket.emit('panel:authenticated', { ok: true });
-    socket.emit('panel:state', { eventTag: 'init', state: getFullState() });
+    socket.emit('panel:state', {
+      eventTag: 'init',
+      state: {
+        ...engine.getPanelState(),
+        kickChat,
+      },
+    });
   } else {
     socket.data.isPanel = false;
     socket.join('display');
-    socket.emit('display:state', { eventTag: 'init', state: getFullState() });
+    socket.emit('display:state', {
+      eventTag: 'init',
+      state: {
+        ...engine.getDisplayState(),
+        kickChat: kickChat
+          ? {
+              connected: kickChat.connected,
+              channelName: kickChat.channelName,
+              channelSlug: kickChat.channelSlug,
+            }
+          : null,
+      },
+    });
   }
 
-  // Fun on Stream tarzı doğrudan oyun ekranından (/) ve /panel'den kontrol aksiyonları
+  // Ek penceredeki kontrol panelinden (/panel) gelen oyun aksiyonları
   socket.on('game:start', async ({ channelUrl } = {}, ack) => {
     if (channelUrl && channelUrl.trim() && !engine.settings.botMode) {
       const res = await kickChatReader.connect(channelUrl.trim());
@@ -194,8 +215,8 @@ io.on('connection', (socket) => {
     if (typeof ack === 'function') ack(result);
   });
 
-  socket.on('game:dive', ({ zone } = {}, ack) => {
-    const result = engine.setLiveKeeperDive(zone);
+  socket.on('game:pick_keeper', ({ zone } = {}, ack) => {
+    const result = engine.selectKeeperCorner(zone);
     if (typeof ack === 'function') ack(result);
   });
 
@@ -226,12 +247,6 @@ io.on('connection', (socket) => {
       source: 'sim',
     });
     if (typeof ack === 'function') ack({ ok: true, ...result });
-  });
-
-  socket.on('game:export_scores', (_payload, ack) => {
-    if (typeof ack === 'function') {
-      ack({ ok: true, data: engine.exportScoresJson() });
-    }
   });
 });
 

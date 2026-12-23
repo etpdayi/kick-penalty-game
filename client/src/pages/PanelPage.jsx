@@ -1,7 +1,22 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import ControlSidebar from '../components/ControlSidebar.jsx';
-import GoalGridButtons from '../components/GoalGridButtons.jsx';
-import { createDisplaySocket } from '../lib/socket.js';
+import GoalGridButtons, { GOAL_ZONES } from '../components/GoalGridButtons.jsx';
+import { createPanelSocket } from '../lib/socket.js';
+
+const PHASE_LABEL = {
+  IDLE: 'BEKLEMEDE',
+  JOIN_QUEUE: 'KATILIM AÇIK',
+  KEEPER_PICK: 'SIRA SENDE (KÖŞE SEÇ)',
+  SHOOTER_TURN: 'ATICI SEÇİYOR',
+  RUNUP: 'ŞUT ÇEKİLİYOR',
+  RESOLVING: 'SONUÇ',
+  MATCH_OVER: 'MAÇ BİTTİ',
+};
+
+function getZoneText(zone) {
+  const found = GOAL_ZONES.find((z) => z.id === zone);
+  return found ? `${found.id} - ${found.label}` : '-';
+}
 
 export default function PanelPage() {
   const [connected, setConnected] = useState(false);
@@ -9,18 +24,22 @@ export default function PanelPage() {
   const [channelInput, setChannelInput] = useState('https://kick.com/pristagna');
   const [connectingChannel, setConnectingChannel] = useState(false);
   const [actionError, setActionError] = useState('');
+  const [revealChoice, setRevealChoice] = useState(false);
 
   const socketRef = useRef(null);
-  const heldKeysRef = useRef({ left: false, right: false, up: false });
 
   useEffect(() => {
-    const socket = createDisplaySocket();
+    const socket = createPanelSocket('');
     socketRef.current = socket;
 
     socket.on('connect', () => setConnected(true));
     socket.on('disconnect', () => setConnected(false));
-    socket.on('display:state', ({ state }) => {
-      if (state) setGameState(state);
+    socket.on('panel:state', ({ state }) => {
+      if (!state) return;
+      if (state.phase === 'KEEPER_PICK') {
+        setRevealChoice(false);
+      }
+      setGameState(state);
     });
 
     return () => {
@@ -68,25 +87,16 @@ export default function PanelPage() {
     [emitAction]
   );
 
-  const handleDive = useCallback(
+  const handlePickKeeper = useCallback(
     (zone) => {
-      emitAction('game:dive', { zone });
+      setRevealChoice(false);
+      emitAction('game:pick_keeper', { zone });
     },
     [emitAction]
   );
 
-  // Ek sekmeden de tüm klavye kısayolları (Boşluk, ← ↑ →, A W D, 1–6, R) çalışır
+  // Klavye kısayolları: Boşluk (başlat/hemen başla), 1–6 (köşe seç), R (yeni oyun)
   useEffect(() => {
-    const computeZone = () => {
-      const { left, right, up } = heldKeysRef.current;
-      if (left && up) return 1;
-      if (right && up) return 3;
-      if (up) return 2;
-      if (left) return 4;
-      if (right) return 6;
-      return 5;
-    };
-
     const onKeyDown = (e) => {
       const tag = e.target?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
@@ -104,46 +114,19 @@ export default function PanelPage() {
         handleReset();
         return;
       }
-      if (phase === 'RUNUP' || phase === 'SHOOTER_TURN') {
-        if (key >= '1' && key <= '6') {
-          e.preventDefault();
-          handleDive(Number(key));
-          return;
-        }
-        let changed = false;
-        if (e.key === 'ArrowLeft' || key === 'a') {
-          heldKeysRef.current.left = true;
-          changed = true;
-        } else if (e.key === 'ArrowRight' || key === 'd') {
-          heldKeysRef.current.right = true;
-          changed = true;
-        } else if (e.key === 'ArrowUp' || key === 'w') {
-          heldKeysRef.current.up = true;
-          changed = true;
-        }
-        if (changed) {
-          e.preventDefault();
-          handleDive(computeZone());
-        }
+      if (phase === 'KEEPER_PICK' && key >= '1' && key <= '6') {
+        e.preventDefault();
+        handlePickKeeper(Number(key));
       }
     };
 
-    const onKeyUp = (e) => {
-      const key = e.key.toLowerCase();
-      if (e.key === 'ArrowLeft' || key === 'a') heldKeysRef.current.left = false;
-      if (e.key === 'ArrowRight' || key === 'd') heldKeysRef.current.right = false;
-      if (e.key === 'ArrowUp' || key === 'w') heldKeysRef.current.up = false;
-    };
-
     window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('keyup', onKeyUp);
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('keyup', onKeyUp);
-    };
-  }, [gameState?.phase, handleStart, handleSkipJoin, handleReset, handleDive]);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [gameState?.phase, handleStart, handleSkipJoin, handleReset, handlePickKeeper]);
 
+  const phase = gameState?.phase || 'IDLE';
   const score = gameState?.score || { chatGoals: 0, keeperSaves: 0 };
+  const canPickKeeper = phase === 'KEEPER_PICK';
 
   return (
     <div className="panel-standalone-page">
@@ -162,14 +145,22 @@ export default function PanelPage() {
         />
 
         <div className="panel-standalone-right">
+          {/* CANLI MAÇ DURUMU */}
           <div className="panel-card">
             <div className="sb-label">
               <span>Canlı Maç Durumu</span>
               <span className="sb-val-lime">
-                {connected ? `● ${gameState?.phase || 'IDLE'}` : 'Bağlanıyor...'}
+                {connected ? `● ${PHASE_LABEL[phase] || phase}` : 'Bağlanıyor...'}
               </span>
             </div>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 12,
+              }}
+            >
               <div className="fos-score-pill tabular">
                 <span className="fos-score-chat">{score.chatGoals}</span>
                 <span className="fos-score-sep">:</span>
@@ -177,24 +168,88 @@ export default function PanelPage() {
               </div>
               <div style={{ textAlign: 'right' }}>
                 <div className="sb-hint">Topun Başında</div>
-                <div style={{ fontWeight: 700, fontSize: 16 }}>
+                <div
+                  style={{
+                    fontWeight: 700,
+                    fontSize: 18,
+                    color: gameState?.currentShooterColor || '#fff',
+                  }}
+                >
                   {gameState?.currentShooter || '—'}
                 </div>
               </div>
             </div>
           </div>
 
-          <div className="panel-card">
+          {/* GİZLİ KALECİ KÖŞESİ SEÇİMİ (1–6) */}
+          <div
+            className="panel-card"
+            style={{
+              borderColor: canPickKeeper ? 'var(--lime)' : 'var(--border-subtle)',
+              boxShadow: canPickKeeper ? '0 0 0 1px rgba(201, 243, 46, 0.35)' : 'none',
+            }}
+          >
             <div className="sb-label">
-              <span>Hızlı Kaleci Dalışı (Dokunmatik / Klavye)</span>
-              <span className="sb-hint">← ↑ → · A W D · 1–6</span>
+              <span>
+                {canPickKeeper
+                  ? 'SIRA SENDE! Nereye atlayacağını seç (1–6)'
+                  : 'Gizli Kaleci Köşesi (1–6)'}
+              </span>
+              <span className="sb-hint">Klavye: 1–6</span>
             </div>
+
+            {gameState?.keeperLocked ? (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 10,
+                  padding: '10px 12px',
+                  borderRadius: 8,
+                  background: 'rgba(201, 243, 46, 0.12)',
+                  border: '1px solid rgba(201, 243, 46, 0.4)',
+                }}
+              >
+                <div>
+                  <div style={{ fontWeight: 800, color: 'var(--lime)', fontSize: 14 }}>
+                    SEÇİM KİLİTLENDİ
+                  </div>
+                  <div className="sb-hint">
+                    {revealChoice
+                      ? `Seçili köşe: ${getZoneText(gameState.keeperChoice)}`
+                      : `${gameState.currentShooter || 'Atıcı'} nereye vuracağını seçiyor...`}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="sb-btn-secondary"
+                  style={{ width: 'auto' }}
+                  onClick={() => setRevealChoice((v) => !v)}
+                >
+                  {revealChoice ? 'Gizle' : 'Göster / Gizle'}
+                </button>
+              </div>
+            ) : canPickKeeper ? (
+              <div className="sb-hint" style={{ color: 'var(--lime)' }}>
+                Atlayacağın köşeyi seçtiğin anda{' '}
+                <strong>{gameState?.currentShooter}</strong> şut köşesini yazabilecek!
+              </div>
+            ) : (
+              <div className="sb-hint">
+                Katılım bitip penaltı başladığında buradan atlayacağın köşeyi seçeceksin.
+              </div>
+            )}
+
             <GoalGridButtons
-              selectedZone={gameState?.keeperDiveZone}
-              onSelect={handleDive}
+              disabled={!canPickKeeper}
+              selectedZone={gameState?.keeperChoice}
+              hideSelection={!revealChoice}
+              onSelect={handlePickKeeper}
             />
           </div>
 
+          {/* CANLI CHAT LOGU */}
           <div className="panel-card">
             <div className="sb-label">Canlı Chat Logu (Son 25)</div>
             <div className="chat-log-box">

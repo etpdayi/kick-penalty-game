@@ -484,12 +484,15 @@ export default function StadiumCanvas({
       // Fun on Stream tarzı 2x3 kesikli lime-sarı 1–6 kale bölgesi ızgarası
       const phase = state?.phase || 'IDLE';
       const showGrid =
-        phase === 'SHOOTER_TURN' || phase === 'RUNUP' || phase === 'RESOLVING';
+        phase === 'KEEPER_PICK' ||
+        phase === 'SHOOTER_TURN' ||
+        phase === 'RUNUP' ||
+        phase === 'RESOLVING';
 
       if (showGrid) {
         const cellW = width / 3;
         const cellH = height / 2;
-        const isDimmed = phase === 'RUNUP';
+        const isDimmed = phase === 'RUNUP' || phase === 'KEEPER_PICK';
         const result = phase === 'RESOLVING' ? state?.lastResult : null;
 
         ctx.save();
@@ -725,7 +728,14 @@ export default function StadiumCanvas({
      */
     const drawShooterBehind = (w, h, spotY, state, shotObj, time) => {
       const phase = state?.phase;
-      if (phase !== 'SHOOTER_TURN' && phase !== 'RUNUP' && phase !== 'RESOLVING') return;
+      if (
+        phase !== 'KEEPER_PICK' &&
+        phase !== 'SHOOTER_TURN' &&
+        phase !== 'RUNUP' &&
+        phase !== 'RESOLVING'
+      ) {
+        return;
+      }
 
       const shooterName =
         shotObj?.data?.shooter || state?.currentShooter || state?.lastResult?.shooter;
@@ -950,16 +960,15 @@ export default function StadiumCanvas({
         anim.diveStartSec = -1;
       }
 
-      // Canlı kaleci dalış yönü takibi
+      // Kaleci atlayışı yalnızca RUNUP (topa vuruş anında) ve RESOLVING sırasında oynatılır
       const targetDive =
         phase === 'RESOLVING' && state?.lastResult?.keeperZone
           ? state.lastResult.keeperZone
-          : diveRef.current || state?.keeperDiveZone || 5;
+          : phase === 'RUNUP'
+            ? state?.activeShot?.keeperZone || state?.keeperDiveZone || 5
+            : 5;
 
       if (phase === 'RUNUP' || phase === 'RESOLVING') {
-        if (targetDive !== anim.diveZone && anim.diveStartSec < 0) {
-          anim.diveStartSec = anim.shot ? anim.shot.elapsedSec : 0;
-        }
         anim.diveZone = targetDive;
       } else {
         anim.diveZone = 5;
@@ -1011,13 +1020,12 @@ export default function StadiumCanvas({
       drawPitchLines(w, h, goal, spotY, transparent);
       drawGoalAndGrid(goal, state, anim.shot);
 
-      // Kaleci dalış ilerlemesi (tuşa basıldığında veya top çıkınca başlar)
+      // Kaleci dalışı şut vuruş anından hemen önce başlar ve topun uçuşuyla senkron uçar
       let diveProgress = 0;
       if (anim.shot) {
-        if (anim.diveStartSec >= 0) {
-          diveProgress = clamp01((anim.shot.elapsedSec - anim.diveStartSec) / 0.42);
-        } else if (anim.shot.elapsedSec >= anim.shot.runupSec) {
-          diveProgress = clamp01((anim.shot.elapsedSec - anim.shot.runupSec) / 0.42);
+        const diveTriggerSec = Math.max(0.15, anim.shot.runupSec - 0.08);
+        if (anim.shot.elapsedSec >= diveTriggerSec) {
+          diveProgress = clamp01((anim.shot.elapsedSec - diveTriggerSec) / 0.46);
         }
       }
       drawGoalkeeper(goal, anim.time, phase, anim.diveZone, diveProgress);
