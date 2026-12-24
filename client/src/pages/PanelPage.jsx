@@ -1,6 +1,15 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import ControlSidebar from '../components/ControlSidebar.jsx';
 import GoalGridButtons, { GOAL_ZONES } from '../components/GoalGridButtons.jsx';
+import {
+  ROOM_STORAGE_KEY,
+  createFreshRoomId,
+  getOrCreateRoomId,
+  getSavedChannel,
+  sanitizeRoomId,
+  saveChannel,
+} from '../lib/room.js';
 import { createPanelSocket } from '../lib/socket.js';
 
 const PHASE_LABEL = {
@@ -19,9 +28,12 @@ function getZoneText(zone) {
 }
 
 export default function PanelPage() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [roomId, setRoomId] = useState(() => getOrCreateRoomId(searchParams));
+
   const [connected, setConnected] = useState(false);
   const [gameState, setGameState] = useState(null);
-  const [channelInput, setChannelInput] = useState('https://kick.com/pristagna');
+  const [channelInput, setChannelInput] = useState(() => getSavedChannel(roomId) || '');
   const [connectingChannel, setConnectingChannel] = useState(false);
   const [actionError, setActionError] = useState('');
   const [revealChoice, setRevealChoice] = useState(false);
@@ -31,11 +43,40 @@ export default function PanelPage() {
   const importInputRef = useRef(null);
 
   useEffect(() => {
-    const socket = createPanelSocket('');
+    const rawRoom = searchParams.get('room');
+    const urlRoom = sanitizeRoomId(rawRoom);
+
+    if (urlRoom) {
+      if (urlRoom !== roomId) {
+        try {
+          localStorage.setItem(ROOM_STORAGE_KEY, urlRoom);
+        } catch {
+          // ignore storage errors
+        }
+        setRoomId(urlRoom);
+      }
+      return;
+    }
+
+    setSearchParams({ room: roomId }, { replace: true });
+  }, [searchParams, roomId, setSearchParams]);
+
+  useEffect(() => {
+    setChannelInput(getSavedChannel(roomId) || '');
+  }, [roomId]);
+
+  useEffect(() => {
+    setConnected(false);
+    const socket = createPanelSocket(roomId, '');
     socketRef.current = socket;
 
     socket.on('connect', () => setConnected(true));
     socket.on('disconnect', () => setConnected(false));
+    socket.on('panel:auth_error', (payload) => {
+      setActionError(
+        payload?.error || 'Panel yetkilendirmesi başarısız. Sunucuda PANEL_SECRET tanımlı olabilir.'
+      );
+    });
     socket.on('panel:state', ({ state }) => {
       if (!state) return;
       if (state.phase === 'KEEPER_PICK') {
@@ -48,7 +89,7 @@ export default function PanelPage() {
       socket.disconnect();
       socketRef.current = null;
     };
-  }, []);
+  }, [roomId]);
 
   const emitAction = useCallback((event, payload = {}, cb) => {
     const socket = socketRef.current;
@@ -66,13 +107,26 @@ export default function PanelPage() {
   const handleStart = useCallback(
     (e) => {
       if (e) e.preventDefault();
+      const trimmed = channelInput.trim();
+      if (trimmed) {
+        saveChannel(roomId, trimmed);
+      }
       setConnectingChannel(true);
-      emitAction('game:start', { channelUrl: channelInput }, () => {
+      emitAction('game:start', { channelUrl: trimmed || channelInput }, () => {
         setConnectingChannel(false);
       });
     },
-    [emitAction, channelInput]
+    [emitAction, channelInput, roomId]
   );
+
+  const handleNewRoom = useCallback(() => {
+    const newId = createFreshRoomId();
+    setGameState(null);
+    setRevealChoice(false);
+    setActionError('');
+    setRoomId(newId);
+    setSearchParams({ room: newId }, { replace: true });
+  }, [setSearchParams]);
 
   const handleSkipJoin = useCallback(() => {
     emitAction('game:skip_join');
@@ -98,27 +152,20 @@ export default function PanelPage() {
   );
 
   const handleExportAllTime = useCallback(() => {
-    const allTime = gameState?.allTime;
-    if (!allTime) return;
-    const playerMap = new Map();
-    for (const p of allTime.topScorers || []) playerMap.set(p.key, { ...p });
-    for (const p of allTime.topKeepers || []) {
-      const prev = playerMap.get(p.key) || {};
-      playerMap.set(p.key, { ...prev, ...p });
-    }
-    const payload = {
-      exportedAt: new Date().toISOString(),
-      streamer: allTime.streamer,
-      players: [...playerMap.values()],
-    };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `kick-penalti-alltime-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-  }, [gameState?.allTime]);
+    emitAction('game:export_alltime', {}, (res) => {
+      if (!res || !res.ok || !res.data) {
+        setActionError(res?.error || 'Sıralama verisi dışa aktarılamadı.');
+        return;
+      }
+      const blob = new Blob([JSON.stringify(res.data, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `kick-penalti-alltime-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+  }, [emitAction]);
 
   const handleImportAllTimeFile = useCallback(
     async (e) => {
@@ -204,6 +251,8 @@ export default function PanelPage() {
       <div className="panel-standalone-shell">
         <ControlSidebar
           gameState={gameState}
+          roomId={roomId}
+          onNewRoom={handleNewRoom}
           channelInput={channelInput}
           onChannelInputChange={setChannelInput}
           onStart={handleStart}

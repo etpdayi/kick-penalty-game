@@ -1315,7 +1315,10 @@ function drawZoneTelemetry(ctx, L, state) {
 function drawProceduralStands(ctx, L, seed) {
   const { w, horizonY, boardH } = L;
   const rand = mulberry32(seed);
-  const standBottom = horizonY - boardH;
+  const crowdW = Math.max(0, Math.ceil(w));
+  const crowdH = Math.max(0, Math.ceil(horizonY - boardH));
+  if (crowdW <= 0 || crowdH <= 0) return;
+  const standBottom = crowdH;
   const k = L.h / 720;
 
   // Gökyüzü
@@ -1344,8 +1347,8 @@ function drawProceduralStands(ctx, L, seed) {
 
   // Kalabalık katmanı (ayrı tuvalde, alan derinliği bulanıklığı için)
   const crowd = document.createElement('canvas');
-  crowd.width = Math.ceil(w);
-  crowd.height = Math.ceil(standBottom);
+  crowd.width = crowdW;
+  crowd.height = crowdH;
   const cc = crowd.getContext('2d');
 
   const shirtPalette = [
@@ -1457,10 +1460,12 @@ function drawProceduralStands(ctx, L, seed) {
   drawTier(band1, standBottom, 9, 6.2, 9.4, 0.95);
 
   // Alan derinliği bulanıklığı ile ana tuvale aktar
-  ctx.save();
-  ctx.filter = `blur(${Math.max(0.6, 1.1 * k)}px)`;
-  ctx.drawImage(crowd, 0, 0);
-  ctx.restore();
+  if (crowd.width > 0 && crowd.height > 0) {
+    ctx.save();
+    ctx.filter = `blur(${Math.max(0.6, 1.1 * k)}px)`;
+    ctx.drawImage(crowd, 0, 0);
+    ctx.restore();
+  }
 
   // Çatı kenarı projektör sırası
   const lightsY = roofBottom - 3 * k;

@@ -8,9 +8,12 @@ export function getSocketUrl() {
   return 'http://localhost:3001';
 }
 
-export function createDisplaySocket() {
+export function createDisplaySocket(roomId) {
   return io(getSocketUrl(), {
-    auth: { role: 'display' },
+    auth: {
+      role: 'display',
+      roomId: roomId || '',
+    },
     transports: ['websocket', 'polling'],
     reconnection: true,
     reconnectionDelay: 1000,
@@ -18,10 +21,11 @@ export function createDisplaySocket() {
   });
 }
 
-export function createPanelSocket(secret) {
+export function createPanelSocket(roomId, secret) {
   return io(getSocketUrl(), {
     auth: {
       role: 'panel',
+      roomId: roomId || '',
       secret: secret || '',
     },
     transports: ['websocket', 'polling'],

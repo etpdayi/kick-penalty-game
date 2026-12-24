@@ -1,8 +1,11 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { buildRoomUrl } from '../lib/room.js';
 
 export default function ControlSidebar({
   gameState,
+  roomId = '',
+  onNewRoom,
   channelInput,
   onChannelInputChange,
   onStart,
@@ -13,6 +16,29 @@ export default function ControlSidebar({
   actionError = '',
   standalone = false,
 }) {
+  const [copiedKey, setCopiedKey] = useState('');
+  const copyTimerRef = useRef(null);
+
+  useEffect(() => () => {
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+  }, []);
+
+  const handleCopyUrl = async (key, url) => {
+    if (!roomId) return;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(url);
+        setCopiedKey(key);
+        if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = setTimeout(() => setCopiedKey(''), 2000);
+      }
+    } catch {
+      // Kopyalama başarısız olursa sessizce geç
+    }
+  };
+
+  const displayPath = roomId ? `/?room=${roomId}` : '/';
+  const panelPath = roomId ? `/panel?room=${roomId}` : '/panel';
   const phase = gameState?.phase || 'IDLE';
   const settings = gameState?.settings || {
     gameMode: 'classic',
@@ -36,12 +62,12 @@ export default function ControlSidebar({
           {standalone ? 'Yayıncı Kontrol Paneli' : 'Kontrol Paneli'}
         </span>
         {standalone ? (
-          <Link to="/" target="_blank" rel="noreferrer" className="sb-popout-btn">
+          <Link to={displayPath} target="_blank" rel="noreferrer" className="sb-popout-btn">
             Yayın Ekranı ↗
           </Link>
         ) : (
           <Link
-            to="/panel"
+            to={panelPath}
             target="_blank"
             rel="noreferrer"
             className="sb-popout-btn"
@@ -50,6 +76,40 @@ export default function ControlSidebar({
             Yeni Sekmede Aç ↗
           </Link>
         )}
+      </div>
+
+      <div className="sb-section sb-room-bar">
+        <div className="sb-label">
+          <span>Oda &amp; OBS Linki</span>
+          <span className="sb-room-code tabular">#{roomId || '—'}</span>
+        </div>
+        <div className="sb-room-actions">
+          <button
+            type="button"
+            className={`sb-room-btn ${copiedKey === 'obs' ? 'copied' : ''}`}
+            disabled={!roomId}
+            onClick={() => handleCopyUrl('obs', buildRoomUrl('/', roomId))}
+          >
+            {copiedKey === 'obs' ? 'Kopyalandı ✓' : 'OBS Linki'}
+          </button>
+          <button
+            type="button"
+            className={`sb-room-btn ${copiedKey === 'transparent' ? 'copied' : ''}`}
+            disabled={!roomId}
+            onClick={() =>
+              handleCopyUrl('transparent', buildRoomUrl('/', roomId, { transparent: '1' }))
+            }
+          >
+            {copiedKey === 'transparent' ? 'Kopyalandı ✓' : 'Şeffaf OBS'}
+          </button>
+          <button
+            type="button"
+            className="sb-room-btn new-room"
+            onClick={() => onNewRoom?.()}
+          >
+            Yeni Oda
+          </button>
+        </div>
       </div>
 
       <form className="sb-section" onSubmit={onStart}>
@@ -63,12 +123,12 @@ export default function ControlSidebar({
           id="kick-channel-input"
           type="text"
           className="sb-input"
-          placeholder="kick.com/pristagna"
+          placeholder="https://kick.com/kanal-adin"
           value={channelInput}
           onChange={(e) => onChannelInputChange(e.target.value)}
         />
         <span className="sb-hint">
-          Kick kanal linkini yapıştır, ör. kick.com/pristagna
+          Kick kanal linkini yapıştır, ör. https://kick.com/kanal-adin
         </span>
         <button type="submit" className="sb-btn-lime" disabled={connectingChannel}>
           {connectingChannel ? 'Bağlanıyor...' : 'Başlat'}

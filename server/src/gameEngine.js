@@ -55,7 +55,11 @@ const BOT_NAMES = [
 const CHAT_LOG_LIMIT = 25;
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DEFAULT_STATS_PATH = path.resolve(__dirname, '../data/alltime-stats.json');
+
+function safeNonNegInt(v) {
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.max(0, Math.round(n)) : 0;
+}
 
 function clampNum(val, min, max, fallback, decimals = 0) {
   const n = Number(val);
@@ -80,9 +84,11 @@ function normalizeGameMode(val) {
 }
 
 export class PenaltyGameEngine {
-  constructor({ onStateChange, statsPath = DEFAULT_STATS_PATH }) {
+  constructor({ onStateChange, statsPath, roomId = 'default', channelSlug = '' } = {}) {
     this.onStateChange = onStateChange;
-    this.statsPath = process.env.STATS_FILE_PATH || statsPath;
+    this.roomId = roomId;
+    this.channelSlug = '';
+    this.statsPath = null;
     this.saveQueue = Promise.resolve();
 
     this.settings = {
@@ -127,7 +133,12 @@ export class PenaltyGameEngine {
       shotsFaced: 0,
     };
 
-    this.loadAllTimeStatsSync();
+    if (statsPath) {
+      this.statsPath = statsPath;
+      this.loadAllTimeStatsSync();
+    } else if (channelSlug) {
+      this.setStatsChannel(channelSlug, true);
+    }
 
     this.chatLog = [];
     this.tickerMessage = 'Başlamak için kontrol panelinden Başlat butonuna basın!';
@@ -143,7 +154,29 @@ export class PenaltyGameEngine {
     };
   }
 
+  setStatsChannel(channelSlug, silent = false) {
+    const slug = String(channelSlug || '').trim().toLowerCase();
+    if (!/^[a-z0-9_-]{2,40}$/i.test(slug)) {
+      return { ok: false };
+    }
+    if (this.channelSlug === slug && this.statsPath) {
+      return { ok: true, unchanged: true };
+    }
+
+    this.channelSlug = slug;
+    this.statsPath = path.resolve(__dirname, '../data', `alltime-${slug}.json`);
+    this.allTimePlayers.clear();
+    this.streamerStats = { goals: 0, shotsTaken: 0, saves: 0, shotsFaced: 0 };
+    this.loadAllTimeStatsSync();
+
+    if (!silent) {
+      this.emitUpdate('alltime_loaded');
+    }
+    return { ok: true, channelSlug: slug };
+  }
+
   loadAllTimeStatsSync() {
+    if (!this.statsPath) return;
     try {
       if (!fs.existsSync(this.statsPath)) return;
       const raw = fs.readFileSync(this.statsPath, 'utf8');
@@ -181,6 +214,7 @@ export class PenaltyGameEngine {
   }
 
   persistAllTimeStats() {
+    if (!this.statsPath) return this.saveQueue;
     const snapshot = JSON.stringify(
       {
         version: 1,
@@ -257,33 +291,66 @@ export class PenaltyGameEngine {
     return { ok: true };
   }
 
+  exportAllTimeStats() {
+    return {
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      channelSlug: this.channelSlug || '',
+      streamer: { ...this.streamerStats },
+      players: [...this.allTimePlayers.values()],
+    };
+  }
+
   importAllTimeStats(payload) {
     if (!payload || typeof payload !== 'object' || !Array.isArray(payload.players)) {
       return { ok: false, error: 'Geçersiz all-time istatistik JSON dosyası.' };
     }
-    this.allTimePlayers.clear();
+    if (payload.players.length > 2000) {
+      return { ok: false, error: 'İçe aktarım limiti aşıldı (en fazla 2000 oyuncu).' };
+    }
+
+    const nextPlayers = new Map();
     for (const p of payload.players) {
+      if (!p || typeof p !== 'object') continue;
       const key = String(p?.key || p?.username || '').trim().toLowerCase();
       if (!key) continue;
-      this.allTimePlayers.set(key, {
+
+      const shotsTaken = safeNonNegInt(p.shotsTaken);
+      const goals = Math.min(safeNonNegInt(p.goals), shotsTaken);
+      const shotsFaced = safeNonNegInt(p.shotsFaced);
+      const saves = Math.min(safeNonNegInt(p.saves), shotsFaced);
+      const rawColor = String(p.color || '').trim();
+      const color = /^#[0-9a-f]{3,6}$/i.test(rawColor) ? rawColor : '#38bdf8';
+      const lastPlayedAt =
+        typeof p.lastPlayedAt === 'string' && !Number.isNaN(Date.parse(p.lastPlayedAt))
+          ? new Date(p.lastPlayedAt).toISOString()
+          : null;
+
+      nextPlayers.set(key, {
         key,
         username: sanitizeText(p.username || key, 36),
-        color: typeof p.color === 'string' ? p.color : '#38bdf8',
-        goals: Math.max(0, Math.round(Number(p.goals) || 0)),
-        shotsTaken: Math.max(0, Math.round(Number(p.shotsTaken) || 0)),
-        saves: Math.max(0, Math.round(Number(p.saves) || 0)),
-        shotsFaced: Math.max(0, Math.round(Number(p.shotsFaced) || 0)),
-        lastPlayedAt: p.lastPlayedAt || null,
+        color,
+        goals,
+        shotsTaken,
+        saves,
+        shotsFaced,
+        lastPlayedAt,
       });
     }
-    if (payload.streamer && typeof payload.streamer === 'object') {
-      this.streamerStats = {
-        goals: Math.max(0, Math.round(Number(payload.streamer.goals) || 0)),
-        shotsTaken: Math.max(0, Math.round(Number(payload.streamer.shotsTaken) || 0)),
-        saves: Math.max(0, Math.round(Number(payload.streamer.saves) || 0)),
-        shotsFaced: Math.max(0, Math.round(Number(payload.streamer.shotsFaced) || 0)),
-      };
+
+    if (nextPlayers.size === 0) {
+      return { ok: false, error: 'İçe aktarılacak geçerli oyuncu bulunamadı.' };
     }
+
+    if (payload.streamer && typeof payload.streamer === 'object') {
+      const shotsTaken = safeNonNegInt(payload.streamer.shotsTaken);
+      const goals = Math.min(safeNonNegInt(payload.streamer.goals), shotsTaken);
+      const shotsFaced = safeNonNegInt(payload.streamer.shotsFaced);
+      const saves = Math.min(safeNonNegInt(payload.streamer.saves), shotsFaced);
+      this.streamerStats = { goals, shotsTaken, saves, shotsFaced };
+    }
+
+    this.allTimePlayers = nextPlayers;
     this.persistAllTimeStats();
     this.emitUpdate('alltime_imported');
     return { ok: true, totalPlayers: this.allTimePlayers.size };
@@ -364,6 +431,7 @@ export class PenaltyGameEngine {
       : '#38bdf8';
 
     return {
+      roomId: this.roomId,
       phase: this.phase,
       gameMode: this.activeMode,
       matchNumber: this.matchNumber,

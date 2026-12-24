@@ -4,9 +4,8 @@ import crypto from 'node:crypto';
 import express from 'express';
 import cors from 'cors';
 import { Server as SocketIOServer } from 'socket.io';
-import { PenaltyGameEngine } from './gameEngine.js';
 import { KickWebhookVerifier } from './kickWebhook.js';
-import { KickLiveChatReader } from './kickChatReader.js';
+import { RoomManager } from './roomManager.js';
 
 const PORT = Number(process.env.PORT || 3001);
 const PANEL_SECRET = (process.env.PANEL_SECRET || '').trim();
@@ -58,37 +57,7 @@ const io = new SocketIOServer(server, {
   },
 });
 
-let kickChatReader = null;
-
-function broadcastState(eventTag = 'state') {
-  const kickChat = kickChatReader ? kickChatReader.getStatus() : null;
-  io.to('display').emit('display:state', {
-    eventTag,
-    state: {
-      ...engine.getDisplayState(),
-      kickChat: kickChat
-        ? {
-            connected: kickChat.connected,
-            channelName: kickChat.channelName,
-            channelSlug: kickChat.channelSlug,
-          }
-        : null,
-    },
-  });
-  io.to('panel').emit('panel:state', {
-    eventTag,
-    state: {
-      ...engine.getPanelState(),
-      kickChat,
-    },
-  });
-}
-
-const engine = new PenaltyGameEngine({
-  onStateChange(eventTag) {
-    broadcastState(eventTag);
-  },
-});
+let lastWebhookAt = null;
 
 const webhookVerifier = new KickWebhookVerifier({
   publicKeyUrl: process.env.KICK_PUBLIC_KEY_URL,
@@ -97,18 +66,11 @@ const webhookVerifier = new KickWebhookVerifier({
   expectedChannel: KICK_CHANNEL,
 });
 
-kickChatReader = new KickLiveChatReader({
+const roomManager = new RoomManager({
+  io,
   isDuplicate: (id) => webhookVerifier.isDuplicate(id),
-  onStatusChange: () => {
-    broadcastState('kick_chat_status');
-  },
-  onMessage: ({ username, content }) => {
-    engine.recordWebhookActivity();
-    engine.handleChatMessage({
-      username,
-      content,
-      source: 'kick',
-    });
+  onWebhookActivity: () => {
+    lastWebhookAt = new Date().toISOString();
   },
 });
 
@@ -116,9 +78,8 @@ app.get('/health', (_req, res) => {
   res.json({
     status: 'ok',
     uptime: Math.floor(process.uptime()),
-    phase: engine.phase,
-    lastWebhookAt: engine.lastWebhookAt,
-    kickChat: kickChatReader.getStatus(),
+    activeRooms: roomManager.rooms.size,
+    lastWebhookAt,
   });
 });
 
@@ -144,17 +105,17 @@ app.post(
 
     setImmediate(() => {
       try {
-        engine.recordWebhookActivity();
+        lastWebhookAt = new Date().toISOString();
         const headerMsgId = req.get('Kick-Event-Message-Id') || '';
         const parsed = webhookVerifier.parseChatMessageEvent(req, req.body);
         if (parsed.ignored) return;
         const dedupId = parsed.messageId || headerMsgId;
         if (dedupId && webhookVerifier.isDuplicate(dedupId)) return;
 
-        engine.handleChatMessage({
+        roomManager.dispatchWebhookMessage({
+          channelSlug: parsed.broadcasterSlug || parsed.channelSlug || KICK_CHANNEL,
           username: parsed.username,
           content: parsed.content,
-          source: 'kick',
         });
       } catch (err) {
         console.error('[Kick Webhook] Olay işleme hatası:', err);
@@ -166,26 +127,19 @@ app.post(
 app.use(express.json({ limit: '128kb' }));
 
 io.on('connection', (socket) => {
-  const role = socket.handshake.auth?.role === 'panel' ? 'panel' : 'display';
-  const kickChat = kickChatReader ? kickChatReader.getStatus() : null;
+  const room = roomManager.getOrCreateRoom(socket.handshake.auth?.roomId);
+  socket.data.roomId = room.id;
 
-  if (role === 'panel') {
-    socket.data.isPanel = true;
-    socket.join('panel');
-    socket.emit('panel:state', {
-      eventTag: 'init',
-      state: {
-        ...engine.getPanelState(),
-        kickChat,
-      },
-    });
-  } else {
+  const wantsPanel = socket.handshake.auth?.role === 'panel';
+  const kickChat = room.kickChatReader.getStatus();
+
+  const joinDisplay = () => {
     socket.data.isPanel = false;
-    socket.join('display');
+    socket.join(`room:${room.id}:display`);
     socket.emit('display:state', {
       eventTag: 'init',
       state: {
-        ...engine.getDisplayState(),
+        ...room.engine.getDisplayState(),
         kickChat: kickChat
           ? {
               connected: kickChat.connected,
@@ -195,63 +149,127 @@ io.on('connection', (socket) => {
           : null,
       },
     });
+  };
+
+  if (wantsPanel) {
+    if (PANEL_SECRET && !constantTimeSecretMatch(socket.handshake.auth?.secret, PANEL_SECRET)) {
+      socket.emit('panel:auth_error', { error: 'Geçersiz panel şifresi.' });
+      joinDisplay();
+    } else {
+      socket.data.isPanel = true;
+      socket.join(`room:${room.id}:panel`);
+      socket.emit('panel:state', {
+        eventTag: 'init',
+        state: {
+          ...room.engine.getPanelState(),
+          kickChat,
+        },
+      });
+    }
+  } else {
+    joinDisplay();
   }
+
+  const requirePanel = (ack) => {
+    if (!socket.data.isPanel) {
+      if (typeof ack === 'function') ack({ ok: false, error: 'Yetkisiz işlem.' });
+      return false;
+    }
+    room.lastActivityAt = Date.now();
+    return true;
+  };
 
   // Ek penceredeki kontrol panelinden (/panel) gelen oyun aksiyonları
   socket.on('game:start', async ({ channelUrl } = {}, ack) => {
-    if (channelUrl && channelUrl.trim() && !engine.settings.botMode) {
-      const res = await kickChatReader.connect(channelUrl.trim());
-      if (!res.ok) {
-        if (typeof ack === 'function') ack(res);
+    if (!requirePanel(ack)) return;
+
+    if (!room.engine.settings.botMode) {
+      const trimmedUrl = typeof channelUrl === 'string' ? channelUrl.trim() : '';
+      if (trimmedUrl) {
+        const res = await room.kickChatReader.connect(trimmedUrl);
+        if (!res.ok) {
+          if (typeof ack === 'function') ack(res);
+          return;
+        }
+        if (res.channelSlug) {
+          room.engine.setStatsChannel(res.channelSlug);
+        }
+      } else if (!room.kickChatReader.getStatus().connected) {
+        if (typeof ack === 'function') {
+          ack({
+            ok: false,
+            error: 'Lütfen bir Kick kanal linki girin veya Test modunu (Botlar) açın.',
+          });
+        }
         return;
       }
     }
-    const result = engine.startMatch();
+
+    const result = room.engine.startMatch();
     if (typeof ack === 'function') ack(result);
   });
 
   socket.on('game:skip_join', (_payload, ack) => {
-    const result = engine.skipJoinWait();
+    if (!requirePanel(ack)) return;
+    const result = room.engine.skipJoinWait();
     if (typeof ack === 'function') ack(result);
   });
 
   socket.on('game:pick_keeper', ({ zone } = {}, ack) => {
-    const result = engine.selectKeeperCorner(zone);
+    if (!requirePanel(ack)) return;
+    const result = room.engine.selectKeeperCorner(zone);
     if (typeof ack === 'function') ack(result);
   });
 
   socket.on('game:update_settings', (patch = {}, ack) => {
-    const result = engine.updateSettings(patch);
+    if (!requirePanel(ack)) return;
+    const result = room.engine.updateSettings(patch);
     if (typeof ack === 'function') ack(result);
   });
 
   socket.on('game:reset', (_payload, ack) => {
-    const result = engine.resetMatch();
+    if (!requirePanel(ack)) return;
+    const result = room.engine.resetMatch();
     if (typeof ack === 'function') ack(result);
   });
 
   socket.on('game:reset_alltime', (_payload, ack) => {
-    const result = engine.resetAllTimeStats();
+    if (!requirePanel(ack)) return;
+    const result = room.engine.resetAllTimeStats();
     if (typeof ack === 'function') ack(result);
   });
 
+  socket.on('game:export_alltime', (_payload, ack) => {
+    if (!requirePanel(ack)) return;
+    if (typeof ack === 'function') {
+      ack({ ok: true, data: room.engine.exportAllTimeStats() });
+    }
+  });
+
   socket.on('game:import_alltime', (payload, ack) => {
-    const result = engine.importAllTimeStats(payload);
+    if (!requirePanel(ack)) return;
+    const result = room.engine.importAllTimeStats(payload);
     if (typeof ack === 'function') ack(result);
   });
 
   socket.on('game:connect_kick', async ({ channelUrl } = {}, ack) => {
-    const result = await kickChatReader.connect(channelUrl);
+    if (!requirePanel(ack)) return;
+    const result = await room.kickChatReader.connect(channelUrl);
+    if (result.ok && result.channelSlug) {
+      room.engine.setStatsChannel(result.channelSlug);
+    }
     if (typeof ack === 'function') ack(result);
   });
 
   socket.on('game:disconnect_kick', (_payload, ack) => {
-    kickChatReader.disconnect(false);
+    if (!requirePanel(ack)) return;
+    room.kickChatReader.disconnect(false);
     if (typeof ack === 'function') ack({ ok: true });
   });
 
   socket.on('game:simulate_chat', ({ username, content } = {}, ack) => {
-    const result = engine.handleChatMessage({
+    if (!requirePanel(ack)) return;
+    const result = room.engine.handleChatMessage({
       username: username || 'TestIzleyici',
       content: content || '',
       source: 'sim',
@@ -263,10 +281,7 @@ io.on('connection', (socket) => {
 server.listen(PORT, () => {
   console.log(`[Kick Penaltı Sunucu] http://localhost:${PORT} adresinde çalışıyor.`);
   console.log(`[Kick Penaltı Sunucu] İzin verilen origin'ler: ${ALLOWED_ORIGINS.join(', ')}`);
-
-  if (KICK_CHANNEL) {
-    kickChatReader.connect(KICK_CHANNEL).catch((err) => {
-      console.warn(`[Kick Chat] Otomatik başlangıç bağlantısı başarısız: ${err.message}`);
-    });
-  }
+  console.log(
+    '[Kick Penaltı Sunucu] Çok odalı mod aktif: her oda kendi yayıncısının girdiği Kick kanalına bağlanır.'
+  );
 });

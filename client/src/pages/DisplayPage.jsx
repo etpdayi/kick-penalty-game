@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import StadiumCanvas from '../components/StadiumCanvas.jsx';
 import { createDisplaySocket } from '../lib/socket.js';
+import { ROOM_STORAGE_KEY, getOrCreateRoomId, sanitizeRoomId } from '../lib/room.js';
 import { soundEngine } from '../lib/soundEngine.js';
 
 const ZONE_NAMES = {
@@ -14,8 +15,9 @@ const ZONE_NAMES = {
 };
 
 export default function DisplayPage() {
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const transparent = searchParams.get('transparent') === '1';
+  const [roomId, setRoomId] = useState(() => getOrCreateRoomId(searchParams));
 
   const [connected, setConnected] = useState(false);
   const [gameState, setGameState] = useState(null);
@@ -36,7 +38,37 @@ export default function DisplayPage() {
   }, [transparent]);
 
   useEffect(() => {
-    const socket = createDisplaySocket();
+    const rawRoom = searchParams.get('room');
+    const urlRoom = sanitizeRoomId(rawRoom);
+
+    if (urlRoom) {
+      if (urlRoom !== roomId) {
+        try {
+          localStorage.setItem(ROOM_STORAGE_KEY, urlRoom);
+        } catch {
+          // ignore storage errors
+        }
+        setRoomId(urlRoom);
+      }
+      return;
+    }
+
+    const next = new URLSearchParams(searchParams);
+    next.set('room', roomId);
+    setSearchParams(next, { replace: true });
+  }, [searchParams, roomId, setSearchParams]);
+
+  useEffect(() => () => {
+    soundEngine.stopAmbience();
+    soundEngine.stopLosingChant(0.1);
+  }, []);
+
+  useEffect(() => {
+    setConnected(false);
+    setGameState(null);
+    prevPhaseRef.current = null;
+
+    const socket = createDisplaySocket(roomId);
 
     socket.on('connect', () => setConnected(true));
     socket.on('disconnect', () => setConnected(false));
@@ -58,7 +90,7 @@ export default function DisplayPage() {
     });
 
     return () => socket.disconnect();
-  }, []);
+  }, [roomId]);
 
   useEffect(() => {
     const phase = gameState?.phase;
@@ -259,7 +291,7 @@ export default function DisplayPage() {
 
             {!transparent && (
               <Link
-                to="/panel"
+                to={`/panel?room=${roomId}`}
                 target="_blank"
                 rel="noreferrer"
                 className="studio-btn accent"
@@ -419,7 +451,7 @@ export default function DisplayPage() {
               sırayla penaltı kullanır.
             </p>
             {!transparent && (
-              <Link to="/panel" target="_blank" rel="noreferrer" className="studio-cta">
+              <Link to={`/panel?room=${roomId}`} target="_blank" rel="noreferrer" className="studio-cta">
                 Kontrol Panelini Aç ↗
               </Link>
             )}
